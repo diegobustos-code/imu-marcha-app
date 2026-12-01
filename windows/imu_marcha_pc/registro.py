@@ -155,6 +155,23 @@ class Equipo:
         return t, v
 
     @property
+    def suscribible(self):
+        """IMU con firmware 2.0 o más: puede enviar los datos directo a este PC."""
+        return bool((self.estado or {}).get("suscripcion") or (self.faro or {}).get("suscripcion"))
+
+    def red_texto(self):
+        """Resumen de la red de una IMU con firmware 2.0 (vacío si no lo informa)."""
+        est = self.estado or {}
+        modo = est.get("modo_red")
+        if not modo:
+            return ""
+        if modo == "router":
+            rssi = est.get("rssi")
+            senal = f" {rssi} dBm" if rssi else ""
+            return f"router «{est.get('red', '')}»{senal}"
+        return "directo (red IMU-Marcha)"
+
+    @property
     def es_camara(self):
         return (self.faro or {}).get("rol") == "camara"
 
@@ -326,8 +343,13 @@ class Receptor(threading.Thread):
             pass
 
     def apagar_encendidos(self):
-        """Al cerrar la app: apaga el envío de los celulares que encendió el PC."""
+        """Al cerrar la app: apaga el envío de los celulares que encendió el PC y deja de recibir directo de las IMU."""
         for eq in self.lista():
+            if eq.suscribible and not eq.grabando:
+                try:
+                    pedir(eq.ip, "/desuscribir", timeout=1.5)
+                except Exception:  # noqa: BLE001
+                    pass
             if eq.encendido_por_pc and not eq.grabando:
                 try:
                     pedir(eq.ip, "/emisor/detener", timeout=1.5)
@@ -337,6 +359,9 @@ class Receptor(threading.Thread):
     def identificar(self, eq):
         try:
             est = pedir(eq.ip, "/estado")
+            if est.get("suscripcion"):
+                # firmware 2.0: pedir que los datos vengan directo a este PC (unicast, con reenvío del WiFi)
+                est = pedir(eq.ip, "/suscribir")
             eq.estado = est
             eq.nombre = est.get("equipo", eq.nombre)
             eq.mac = est.get("mac", "")

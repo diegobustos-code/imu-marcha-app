@@ -442,6 +442,7 @@ class MainActivity : Activity() {
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         multicast = wifi.createMulticastLock("imu-marcha").apply { setReferenceCounted(false); acquire() }
         val r = Receptor(csvWriter, spEje.selectedItemPosition)
+        r.red = Red.redWifi(this)
         receptor = r
         r.start()
         btnReceptor.text = "Detener receptor"

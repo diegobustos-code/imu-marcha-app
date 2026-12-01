@@ -43,6 +43,8 @@ class SimuladorEquipo:
         self.remoto = remoto           # como el celular en modo remoto: espera a que el PC lo encienda
         self.emitiendo = not remoto
         self.retomado = False
+        self.suscriptores = {}         # ip -> hora de la última renovación (firmware 2.0)
+        self.red_guardada = ""
 
     # ---------------------------------------------------------------- señal
     def muestra(self, k):
@@ -93,7 +95,12 @@ class SimuladorEquipo:
 
     # ---------------------------------------------------------------- control
     def estado(self):
-        return {"equipo": "Simulador", "version": "1.0", "mac": "00:00:00:00:00:00",
+        ahora = time.time()
+        n_sus = sum(1 for t in self.suscriptores.values() if ahora - t < 15)
+        return {"equipo": "Simulador", "version": "2.0", "mac": "00:00:00:00:00:00",
+                "modo_red": "router" if self.red_guardada else "directo",
+                "red": self.red_guardada or "IMU-Marcha", "red_guardada": self.red_guardada, "rssi": -50 if self.red_guardada else 0,
+                "suscripcion": True, "suscriptores": n_sus,
                 "grabando": self.grabando, "sesion": self.sesion, "retomado": self.retomado,
                 "segundos": round(time.time() - self.inicio_grab, 1) if self.grabando else 0.0,
                 "bytes": self.bytes, "secuencia": self.secuencia, "descartados": 0,
@@ -158,6 +165,25 @@ class SimuladorEquipo:
                 q = dict(urllib.parse.parse_qsl(u.query))
                 if u.path == "/estado":
                     self.enviar(200, sim.estado())
+                elif u.path == "/suscribir":
+                    sim.suscriptores[self.client_address[0]] = time.time()
+                    self.enviar(200, sim.estado())
+                elif u.path == "/desuscribir":
+                    sim.suscriptores.pop(self.client_address[0], None)
+                    self.enviar(200, sim.estado())
+                elif u.path == "/red":
+                    if "ssid" not in q and "ssid=" not in u.query:
+                        self.enviar(200, sim.estado())
+                    elif sim.grabando:
+                        self.enviar(409, {"error": "grabando; primero /fin"})
+                    else:
+                        clave = q.get("clave", "")
+                        if 0 < len(clave) < 8:
+                            self.enviar(400, {"error": "clave de 8 a 63 caracteres (o vacía)"})
+                        else:
+                            sim.red_guardada = q.get("ssid", "")
+                            self.enviar(200, {"ok": True, "reinicia": True,
+                                              "modo_red": "router" if sim.red_guardada else "directo"})
                 elif u.path == "/inicio":
                     sim.iniciar_grabacion(q.get("sesion", ""))
                     self.enviar(200, sim.estado())

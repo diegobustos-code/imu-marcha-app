@@ -76,3 +76,14 @@ def diagnosticar(puerto=5005):
     return "otro", (f"Windows no permitió abrir el puerto {puerto} (error 10013) y no está reservado ni ocupado por "
                     "otro programa. Suele ser un antivirus o una regla del firewall. Prueba permitir IMU Marcha en el "
                     "firewall (redes privadas) o reiniciar el PC.")
+
+
+def ssid_actual():
+    """Nombre de la red WiFi a la que está conectado este PC (vacío si no se sabe)."""
+    if os.name != "nt":
+        return ""
+    for linea in _ejecutar(["netsh", "wlan", "show", "interfaces"]).splitlines():
+        m = re.match(r"\s*SSID\s*:\s*(.+?)\s*$", linea)
+        if m:
+            return m.group(1)
+    return ""

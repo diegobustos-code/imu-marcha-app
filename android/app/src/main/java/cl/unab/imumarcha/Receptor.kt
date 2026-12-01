@@ -1,6 +1,9 @@
 package cl.unab.imumarcha
 
+import android.net.Network
 import java.io.Writer
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
@@ -11,6 +14,9 @@ import java.util.Locale
  * Recibe los paquetes UDP (del Stick, del ESP32 o del modo emisor de esta app),
  * igual que ver_imu.py: cuenta pérdidas y reinicios, arma el tiempo continuo
  * y guarda cada muestra en el CSV.
+ *
+ * Con una IMU de firmware 2.0 (avisa "suscripcion":true cada segundo), el celular se suscribe para que
+ * los datos le lleguen directo aunque el PC también esté suscrito.
  */
 class Receptor(private val csv: Writer?, var eje: Int) : Thread("receptor") {
     @Volatile var activo = true
@@ -23,6 +29,9 @@ class Receptor(private val csv: Writer?, var eje: Int) : Thread("receptor") {
     @Volatile var dtMax = 0.0
     @Volatile var ultimoT = 0.0
     @Volatile var error: String? = null
+    var red: Network? = null                       // WiFi por donde pedir la suscripción
+    private val suscritas = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private var hiloSuscripcion: Thread? = null
 
     private val maxBuf = 10 * Paquete.FS
     private val bufT = ArrayDeque<Double>()
@@ -48,10 +57,20 @@ class Receptor(private val csv: Writer?, var eje: Int) : Thread("receptor") {
             socket = s
             val buf = ByteArray(1024)
             val dp = DatagramPacket(buf, buf.size)
+            hiloSuscripcion = Thread { renovarSuscripciones() }.also { it.isDaemon = true; it.start() }
             while (activo) {
                 try {
                     s.receive(dp)
                 } catch (e: SocketTimeoutException) {
+                    continue
+                }
+                if (dp.length > 4 && dp.data[0] == 'I'.code.toByte() && dp.data[1] == 'M'.code.toByte() &&
+                    dp.data[2] == 'U'.code.toByte() && dp.data[3] == 'M'.code.toByte()) {
+                    val txt = String(dp.data, 4, dp.length - 4, Charsets.UTF_8)
+                    val ip = dp.address?.hostAddress
+                    if (ip != null && txt.contains("\"suscripcion\":true") && !suscritas.containsKey(ip)) {
+                        suscritas[ip] = 0L                       // se suscribe en el próximo ciclo
+                    }
                     continue
                 }
                 val d = Paquete.decodificar(dp.data, dp.length) ?: continue
@@ -68,6 +87,27 @@ class Receptor(private val csv: Writer?, var eje: Int) : Thread("receptor") {
     fun detener() {
         activo = false
         try { socket?.close() } catch (_: Exception) {}
+        hiloSuscripcion?.interrupt()
+        val ips = suscritas.keys.toList()
+        if (ips.isNotEmpty()) Thread { for (ip in ips) pedir(ip, "/desuscribir") }.start()
+    }
+
+    private fun renovarSuscripciones() {
+        while (activo) {
+            for (ip in suscritas.keys) pedir(ip, "/suscribir")   // vence a los 15 s; se renueva cada 5
+            try { Thread.sleep(5000) } catch (_: InterruptedException) { break }
+        }
+    }
+
+    private fun pedir(ip: String, ruta: String) {
+        try {
+            val url = URL("http://$ip:8080$ruta")
+            val c = (red?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
+            c.connectTimeout = 2000; c.readTimeout = 2000
+            c.inputStream.use { it.readBytes() }
+            c.disconnect()
+        } catch (_: Exception) {
+        }
     }
 
     private fun procesar(d: Paquete.Datos) {

@@ -41,8 +41,35 @@ segundo pedidos. La sincronización fina sigue haciéndose con los saltos: la ho
 el video, pero el reloj del celular y el de la IMU no coinciden al milisegundo.
 
 **Red:** un video de 1 minuto a 1080p pesa del orden de 100 MB. La red que crea la propia IMU (IMU-Marcha) es
-lenta para eso, así que con cámaras conviene un router o el punto de acceso del PC, y que la IMU se una a esa
-red (`RED_EXISTENTE` en el firmware). Un mismo celular no puede ser IMU y cámara a la vez.
+lenta para eso, así que con cámaras conviene un router y que la IMU se una a esa red (ver la sección siguiente).
+Un mismo celular no puede ser IMU y cámara a la vez.
+
+## Red de la IMU y batería (firmware 2.0)
+
+**Dos modos de red, sin recompilar.** En la app de Windows, **Red de la IMU…** cambia el modo:
+
+| Modo | Cómo se conecta | Cuándo usarlo |
+|---|---|---|
+| Router | La IMU, el PC y los celulares se unen al mismo router de 2.4 GHz. | Caminatas y sesiones con cámaras. Poner el router al medio del recorrido: así nadie queda a más de 8 m. |
+| Directo | La IMU crea la red IMU-Marcha (clave `marcha2026`) y el PC se conecta a ella. | Pruebas rápidas sin router, con el PC cerca. |
+
+La IMU guarda el router en su memoria. Si al encender no lo encuentra en 10 s, vuelve sola al modo directo, y
+mantener apretado el botón grande al encenderla también la deja en directo. El router no debe tener
+"aislamiento de clientes" (las redes de invitados suelen tenerlo), porque los equipos tienen que verse entre sí.
+
+**Envío directo al PC.** Antes la IMU difundía los datos a toda la red. En WiFi, un paquete difundido se manda
+una sola vez y nadie confirma que llegó, por eso en la prueba del 01-12-2026 se perdió entre el 20 y el 55 % en
+vivo. Ahora la app de Windows se "suscribe" a la IMU (`/suscribir`, renovado cada 5 s) y la IMU le envía los
+datos directo: el WiFi confirma cada paquete y lo reenvía si falla. El respaldo en la memoria sigue igual, así
+que lo que se pierda igual se recupera al detener. Si nadie está suscrito, la IMU vuelve a difundir, y
+`ver_imu.py` sigue funcionando. La pestaña Receptor de la app Android también se suscribe sola.
+
+**Batería.** La pantalla queda atenuada y se apaga sola a los 20 s. Con la pantalla apagada, el primer toque
+del botón solo la enciende y no inicia ni detiene una grabación (así no se corta una sesión por un roce). Se
+enciende un momento al iniciar o detener, si se llena la memoria y, con batería bajo 15 %, cada minuto. El
+procesador trabaja a 80 MHz en vez de 240, y en modo router el WiFi descansa entre paquetes mientras no graba
+(durante la grabación queda siempre despierto, para no perder datos). Los valores se cambian al inicio del
+firmware (`BRILLO`, `PANTALLA_MS`, `CPU_MHZ`).
 
 ## Protección de los datos
 
@@ -61,7 +88,9 @@ red (`RED_EXISTENTE` en el firmware). Un mismo celular no puede ser IMU y cámar
 
 | Ruta | Respuesta |
 |---|---|
-| `/estado` | JSON con equipo, batería, si está grabando, sesión, memoria libre |
+| `/estado` | JSON con equipo, batería, si está grabando, sesión, memoria libre y, desde el firmware 2.0, red (`modo_red`, `red`, `rssi`) y suscriptores |
+| `/suscribir`, `/desuscribir` | Firmware 2.0: los datos van directo a quien lo pide (vence a los 15 s si no se renueva) |
+| `/red?ssid=X&clave=Y`, `/red?ssid=` | Firmware 2.0: guarda el router y reinicia en modo router, o lo olvida y reinicia en modo directo |
 | `/inicio?sesion=P01_normal_1` | Empieza a guardar el respaldo `P01_normal_1.bin` |
 | `/fin` | Termina el respaldo |
 | `/archivos` | Lista de respaldos |

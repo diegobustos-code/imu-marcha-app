@@ -15,6 +15,7 @@
     <uses-feature android:name="android.hardware.sensor.gyroscope" android:required="false" />
 
     <application
+        android:usesCleartextTraffic="true"
         android:label="IMU Marcha"
         android:icon="@drawable/ic_imu"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"

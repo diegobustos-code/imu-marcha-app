@@ -4,6 +4,7 @@ import os
 import sys
 import time
 import traceback
+import urllib.parse
 from pathlib import Path
 
 import numpy as np
@@ -106,6 +107,10 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.btn_sim = QtWidgets.QPushButton(E.icono("onda"), " Iniciar simulador (prueba sin equipo)")
         self.btn_sim.clicked.connect(self.alternar_simulador)
         fila.addWidget(self.btn_sim)
+        self.btn_red = QtWidgets.QPushButton(E.icono("diagnostico"), " Red de la IMU…")
+        self.btn_red.setToolTip("Elegir si la IMU crea su propia red (directo) o se une a un router 2.4 GHz")
+        self.btn_red.clicked.connect(self.dialogo_red)
+        fila.addWidget(self.btn_red)
         fila.addStretch()
         v.addLayout(fila)
         self.chk_encender = QtWidgets.QCheckBox("Encender solos los celulares en modo remoto")
@@ -270,6 +275,8 @@ class PestanaRegistro(QtWidgets.QWidget):
                 est = "sin datos"
             else:
                 est = "control remoto OK" if eq.control else ("sin control (solo recepción)" if eq.control is False else "…")
+                if eq.red_texto():
+                    est += " · " + eq.red_texto()
             sinc = eq.sincronia() if eq.activo() else None
             txt_sinc, nivel = R.estado_texto(sinc) if eq.activo() else ("—", "pendiente")
             listo, motivos = eq.listo()
@@ -442,6 +449,9 @@ class PestanaRegistro(QtWidgets.QWidget):
             tr.start()
             break
 
+    def dialogo_red(self):
+        DialogoRed(self, self.rx).exec()
+
     def dialogo_respaldos(self):
         DialogoRespaldos(self, self.rx, self.ed_base.text()).exec()
         self.actualizar_pendientes()
@@ -463,8 +473,10 @@ class PestanaRegistro(QtWidgets.QWidget):
             self.escribir("Comandos copiados. Pégalos en PowerShell abierto como administrador.")
 
     def _estado(self, eq):
+        # A las IMU con firmware 2.0 se les renueva la suscripción en la misma consulta (vence a los 15 s).
+        ruta = "/camara/estado" if eq.es_camara else ("/suscribir" if eq.suscribible else "/estado")
         try:
-            eq.estado = pedir(eq.ip, "/camara/estado" if eq.es_camara else "/estado", timeout=1.5)
+            eq.estado = pedir(eq.ip, ruta, timeout=1.5)
         except Exception:
             pass
 
@@ -604,6 +616,110 @@ class PestanaRegistro(QtWidgets.QWidget):
             if not meta.get("recuperada"):
                 self.sp_rep.setValue(self.sp_rep.value() + 1)
         self.actualizar_nombre()
+
+
+class DialogoRed(QtWidgets.QDialog):
+    """Configura la red de una IMU con firmware 2.0: router (red existente de 2.4 GHz) o directo (IMU-Marcha)."""
+
+    def __init__(self, padre, rx):
+        super().__init__(padre)
+        self.setWindowTitle("Red de la IMU")
+        self.resize(560, 420)
+        self.rx = rx
+        v = QtWidgets.QVBoxLayout(self)
+        expl = QtWidgets.QLabel(
+            "<b>Router</b>: la IMU, el PC y los celulares se conectan al mismo router de 2.4 GHz. Recomendado para "
+            "las caminatas y obligatorio si hay cámaras (los videos son pesados). El router conviene ponerlo al medio "
+            "del recorrido.<br><br>"
+            "<b>Directo</b>: la IMU crea su propia red (IMU-Marcha) y el PC se conecta a ella. Sirve para pruebas "
+            "rápidas sin router.<br><br>"
+            "En los dos casos los datos van directo al PC y la IMU guarda el respaldo en su memoria. Si el router no "
+            "aparece al encender, la IMU vuelve sola al modo directo. Mantener apretado el botón grande al encender "
+            "también la deja en modo directo.")
+        expl.setWordWrap(True)
+        v.addWidget(expl)
+        f = QtWidgets.QFormLayout()
+        self.cb_eq = QtWidgets.QComboBox()
+        self.equipos = [eq for eq in rx.lista() if eq.suscribible and eq.control]
+        for eq in self.equipos:
+            self.cb_eq.addItem(f"{eq.nombre} ({eq.ip})")
+        self.cb_eq.currentIndexChanged.connect(self.mostrar_actual)
+        f.addRow("IMU:", self.cb_eq)
+        self.lbl_actual = QtWidgets.QLabel("—")
+        f.addRow("Red actual:", self.lbl_actual)
+        self.rb_router = QtWidgets.QRadioButton("Router (red existente de 2.4 GHz)")
+        self.rb_directo = QtWidgets.QRadioButton("Directo (la IMU crea la red IMU-Marcha)")
+        self.rb_router.setChecked(True)
+        f.addRow(self.rb_router)
+        self.ed_ssid = QtWidgets.QLineEdit(RED.ssid_actual())
+        self.ed_ssid.setPlaceholderText("nombre de la red (2.4 GHz)")
+        self.ed_clave = QtWidgets.QLineEdit()
+        self.ed_clave.setEchoMode(QtWidgets.QLineEdit.Password)
+        self.ed_clave.setPlaceholderText("clave del router (8 caracteres o más)")
+        f.addRow("   Red:", self.ed_ssid)
+        f.addRow("   Clave:", self.ed_clave)
+        f.addRow(self.rb_directo)
+        v.addLayout(f)
+        self.rb_router.toggled.connect(lambda on: (self.ed_ssid.setEnabled(on), self.ed_clave.setEnabled(on)))
+        self.lbl = QtWidgets.QLabel()
+        self.lbl.setWordWrap(True)
+        v.addWidget(self.lbl)
+        h = QtWidgets.QHBoxLayout()
+        self.btn_aplicar = QtWidgets.QPushButton("Aplicar y reiniciar la IMU")
+        self.btn_aplicar.clicked.connect(self.aplicar)
+        cerrar = QtWidgets.QPushButton("Cerrar")
+        cerrar.clicked.connect(self.accept)
+        h.addStretch(); h.addWidget(self.btn_aplicar); h.addWidget(cerrar)
+        v.addLayout(h)
+        if not self.equipos:
+            self.lbl.setText("No hay IMU con firmware 2.0 en la red. Actualiza el firmware del Stick o revisa que el PC "
+                             "esté en la misma red que la IMU.")
+            self.btn_aplicar.setEnabled(False)
+        self.mostrar_actual()
+
+    def mostrar_actual(self):
+        i = self.cb_eq.currentIndex()
+        if i < 0 or i >= len(self.equipos):
+            return
+        eq = self.equipos[i]
+        self.lbl_actual.setText(eq.red_texto() or "—")
+        guardada = (eq.estado or {}).get("red_guardada")
+        if guardada:
+            self.ed_ssid.setText(guardada)
+
+    def aplicar(self):
+        i = self.cb_eq.currentIndex()
+        if i < 0 or i >= len(self.equipos):
+            return
+        eq = self.equipos[i]
+        if eq.grabando or (eq.estado or {}).get("grabando"):
+            self.lbl.setText("La IMU está grabando. Detén el registro antes de cambiar la red.")
+            return
+        if self.rb_router.isChecked():
+            ssid, clave = self.ed_ssid.text().strip(), self.ed_clave.text()
+            if not ssid:
+                self.lbl.setText("Escribe el nombre de la red del router.")
+                return
+            if clave and len(clave) < 8:
+                self.lbl.setText("La clave de una red WiFi tiene 8 caracteres o más.")
+                return
+            despues = (f"La IMU se reinicia y se une a «{ssid}». Conecta este PC (y los celulares) a esa misma red. "
+                       "Si en unos 15 s la IMU no aparece, revisa el nombre y la clave: al no encontrar el router, "
+                       "vuelve sola al modo directo (red IMU-Marcha).")
+        else:
+            ssid, clave = "", ""
+            despues = ("La IMU se reinicia en modo directo. Conecta este PC a la red IMU-Marcha "
+                       "(clave marcha2026).")
+        try:
+            r = pedir(eq.ip, "/red?" + urllib.parse.urlencode({"ssid": ssid, "clave": clave}), timeout=3)
+        except Exception as e:  # noqa: BLE001
+            self.lbl.setText(f"La IMU no aceptó el cambio: {e}")
+            return
+        if not r.get("ok"):
+            self.lbl.setText(f"La IMU no aceptó el cambio: {r.get('error', r)}")
+            return
+        self.lbl.setText(despues)
+        self.btn_aplicar.setEnabled(False)
 
 
 class DialogoRespaldos(QtWidgets.QDialog):
