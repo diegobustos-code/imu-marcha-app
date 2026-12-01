@@ -21,8 +21,32 @@ object Global {
     @Volatile var faro: Faro? = null
     @Volatile var remoto = false              // el PC puede encender y apagar el emisor
     @Volatile var servicioActivo = false
+    @Volatile var camara: CamaraActivity? = null   // pantalla Cámara abierta (rol «camara» en la red)
 
     fun carpeta(ctx: Context) = File(ctx.getExternalFilesDir(null), "respaldo")
+    fun carpetaVideos(ctx: Context) = File(ctx.getExternalFilesDir(null), "videos").apply { mkdirs() }
+
+    /** Avisa a la red que el celular está disponible (modo remoto o pantalla Cámara abierta). */
+    fun asegurarFaro(ctx: Context) {
+        if (faro == null) faro = Faro(ctx.applicationContext).also { it.start() }
+    }
+
+    fun soltarFaro() {
+        if (!remoto && camara == null) { faro?.detener(); faro = null }
+    }
+
+    /** Ejecuta una acción de la cámara en el hilo de la pantalla y espera su respuesta (para el control HTTP). */
+    fun enCamara(accion: (CamaraActivity) -> String?): String? {
+        val a = camara ?: return "la pantalla Cámara no está abierta"
+        val listo = java.util.concurrent.CountDownLatch(1)
+        var r: String? = "la cámara no respondió"
+        a.runOnUiThread {
+            r = try { accion(a) } catch (e: Exception) { e.message ?: e.toString() }
+            listo.countDown()
+        }
+        listo.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        return r
+    }
 
     fun asegurarControl(ctx: Context) {
         if (control == null) control = Control(ctx.applicationContext, carpeta(ctx)).also { it.start() }
@@ -56,9 +80,9 @@ object Global {
         if (si) {
             asegurarControl(ctx)
             if (!servicioActivo) ctx.startForegroundService(Intent(ctx, ServicioEmisor::class.java))
-            if (faro == null) faro = Faro(ctx.applicationContext).also { it.start() }
+            asegurarFaro(ctx)
         } else {
-            faro?.detener(); faro = null
+            soltarFaro()
             if (emisor == null) ctx.stopService(Intent(ctx, ServicioEmisor::class.java))
         }
     }

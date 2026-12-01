@@ -13,12 +13,36 @@ contiene solo el software de captura y procesamiento; no contiene datos de perso
 | Carpeta | Qué es |
 |---|---|
 | `firmware/imu_marcha` | Firmware único para **M5StickS3**, **M5StickC Plus2** o **ESP32 + MPU-6050**: muestreo a 100 Hz, envío UDP (puerto 5005, paquetes de 164 bytes como `imu_esp32_udp.ino`), control HTTP (puerto 8080) y respaldo en la memoria interna. |
-| `android` | App Android: prueba de compatibilidad del teléfono, emisor (el celular hace de IMU, con control remoto y respaldo) y receptor (como `ver_imu.py`). |
+| `android` | App Android: prueba de compatibilidad del teléfono, emisor (el celular hace de IMU, con control remoto y respaldo), receptor (como `ver_imu.py`) y **cámara** (el celular filma la sesión y el PC lo enciende y descarga el video). |
 | `windows` | App de Windows: registro con varios equipos a la vez, inicio y término a distancia, descarga del respaldo, procesamiento del video con MediaPipe, sincronización por saltos y concordancia (Bland-Altman e ICC con los criterios del plan). |
 | `herramientas` | `ver_imu.py` y `simulador_esp32.py` (versión corregida de los programas del informe de la IMU). |
 
 Las tres partes hablan el mismo protocolo, así que cualquier combinación funciona: el PC recibe del celular y de
 cualquiera de las IMU al mismo tiempo, y los distingue por su dirección IP.
+
+## Celular como cámara
+
+En la pestaña **4. Cámara** de la app Android, el celular queda como cámara de la sesión mientras la pantalla
+esté abierta. Aparece en la tabla de la app de Windows como «Cámara frontal» o «Cámara lateral» y:
+
+1. Al **iniciar el registro**, el PC mide la diferencia entre el reloj del celular y el suyo y ordena grabar.
+   El video se llama igual que la sesión (`P01_normal_1.mp4`), así que no hay que etiquetar nada a mano.
+2. Al **detener**, el PC detiene la cámara junto con la IMU y descarga el video a la carpeta de la sesión como
+   `video_<cámara>.mp4`, con `video_<cámara>.json` (cuadros por segundo reales, cuadros, duración, resolución,
+   cámara usada y hora del celular al inicio). Si los cuadros reales quedan bajo el 90 % de lo pedido, lo avisa.
+3. En **Procesar**, al abrir la sesión el video se carga solo, con sus cuadros por segundo reales.
+
+Si el video no se puede descargar al detener (el celular se fue de la red), queda pendiente y se baja solo
+cuando la pantalla Cámara vuelve a estar abierta en la red. **Descartar** también borra el video del celular.
+
+Opciones en la pantalla: posición (frontal, lateral u otra), 60 o 30 cuadros por segundo, 1080p o 720p,
+cámara trasera o delantera, y orientación vertical u horizontal. Avisa si la cámara no informa los cuadros por
+segundo pedidos. La sincronización fina sigue haciéndose con los saltos: la hora del inicio sirve para ubicar
+el video, pero el reloj del celular y el de la IMU no coinciden al milisegundo.
+
+**Red:** un video de 1 minuto a 1080p pesa del orden de 100 MB. La red que crea la propia IMU (IMU-Marcha) es
+lenta para eso, así que con cámaras conviene un router o el punto de acceso del PC, y que la IMU se una a esa
+red (`RED_EXISTENTE` en el firmware). Un mismo celular no puede ser IMU y cámara a la vez.
 
 ## Protección de los datos
 
@@ -44,6 +68,9 @@ cualquiera de las IMU al mismo tiempo, y los distingue por su dirección IP.
 | `/archivo?n=P01_normal_1.bin` | Descarga un respaldo (mismos paquetes de 164 bytes, uno tras otro) |
 | `/borrar?n=...` | Borra un respaldo |
 | `/emisor/iniciar`, `/emisor/detener` | Solo el celular: enciende o apaga el envío de datos desde el PC |
+| `/camara/estado`, `/camara/hora` | Solo la pantalla Cámara: estado (lista, grabando, cerrando, memoria, batería) y hora del celular en ms |
+| `/camara/inicio?sesion=X`, `/camara/fin` | Empieza y termina el video `X.mp4` |
+| `/camara/archivos`, `/camara/archivo?n=X.mp4`, `/camara/borrar?n=X.mp4` | Lista, descarga y borra los videos y sus `.json` |
 
 ### Celular en modo remoto
 
@@ -65,7 +92,8 @@ sc.exe config WMPNetworkSvc start= disabled
 ## Datos en el PC
 
 `F:\Practica_I\Etapa2_datos\<participante>\<participante>_<condición>_<repetición>\` con `imu_<equipo>.csv`
-(columnas `t_s, ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps`), `respaldo_<equipo>.bin`, `paquetes_<equipo>.csv`
+(columnas `t_s, ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps`), `video_<cámara>.mp4` y `video_<cámara>.json` si hubo
+cámaras, `respaldo_<equipo>.bin`, `paquetes_<equipo>.csv`
 (hora de llegada de cada paquete), `sesion.json`, y después del procesamiento `puntos_video.csv` y `resultado.json`.
 Todas las sesiones procesadas se reúnen en `resultados_etapa2.csv`.
 

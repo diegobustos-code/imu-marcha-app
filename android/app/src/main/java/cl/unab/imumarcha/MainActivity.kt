@@ -95,16 +95,16 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(31, 95, 168)); setPadding(px(16), px(14), px(16), px(14))
         })
         val barra = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val nombres = listOf("1. Compatibilidad", "2. Emisor", "3. Receptor")
+        val nombres = listOf("1. Prueba", "2. Emisor", "3. Receptor", "4. Cámara")
         botonesPestana = nombres.mapIndexed { i, n ->
             Button(this).apply {
-                text = n; isAllCaps = false; textSize = 13f
+                text = n; isAllCaps = false; textSize = 12f
                 setOnClickListener { mostrar(i) }
                 barra.addView(this, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             }
         }
         raiz.addView(barra)
-        vistas = listOf(crearCompatibilidad(), crearEmisor(), crearReceptor())
+        vistas = listOf(crearCompatibilidad(), crearEmisor(), crearReceptor(), crearCamara())
         val cont = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         vistas.forEach { cont.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
         raiz.addView(cont, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -138,7 +138,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
         // el emisor y el control siguen en el servicio aunque se cierre la ventana
-        if (isFinishing && emisor == null && !Global.remoto) { Global.control?.detener(); Global.control = null }
+        if (isFinishing && emisor == null && !Global.remoto && Global.camara == null) { Global.control?.detener(); Global.control = null }
         detenerReceptor()
         super.onDestroy()
     }
@@ -164,6 +164,28 @@ class MainActivity : Activity() {
     private fun mantenerPantalla() {
         if (emisor != null || receptor != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    // ------------------------------------------------------------------ 4. Cámara
+
+    private fun crearCamara(): View {
+        val (sc, ll) = pagina()
+        ll.addView(parrafo("Usa este celular como cámara de la sesión. Con la pantalla Cámara abierta, el celular " +
+            "aparece en la app de Windows como «Cámara frontal» o «Cámara lateral»:\n\n" +
+            "• Al iniciar el registro en el PC empieza a grabar solo, con el nombre de la sesión (por ejemplo " +
+            "P01_normal_1.mp4).\n" +
+            "• Al detener, el PC descarga el video a la misma carpeta que los datos de la IMU, con los cuadros por " +
+            "segundo reales y la hora del celular al inicio.\n\n" +
+            "Antes de empezar: conecta este celular a la misma red WiFi que el PC (por ejemplo IMU-Marcha), elige " +
+            "arriba en la pantalla Cámara si es la frontal o la lateral y 60 cuadros por segundo, y apóyalo en un " +
+            "trípode. Deja la pantalla abierta durante toda la sesión. Este celular no puede ser al mismo tiempo la IMU."))
+        ll.addView(Button(this).apply {
+            text = "Abrir la cámara"; isAllCaps = false; textSize = 16f
+            setOnClickListener { startActivity(Intent(this@MainActivity, CamaraActivity::class.java)) }
+        })
+        ll.addView(parrafo("Los videos quedan también en el celular, en la carpeta de la app (Android/data/" +
+            "cl.unab.imumarcha/files/videos), hasta que los borres desde el PC o desinstales la app.", 13f))
+        return sc
     }
 
     // ------------------------------------------------------------------ 1. Compatibilidad

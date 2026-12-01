@@ -203,6 +203,139 @@ class SimuladorEquipo:
             self.servidor.server_close()
 
 
+class SimuladorCamara:
+    """Simula un celular con la pantalla «Cámara» abierta: avisa a la red (paquete IMUM con rol «camara»),
+    responde a las rutas /camara/... y «graba» un archivo .mp4 de relleno con su .json de datos.
+    Usa otra dirección de loopback (127.0.0.2) para no chocar con el simulador de la IMU."""
+
+    def __init__(self, ip="127.0.0.2", carpeta=None, nombre="Cámara frontal (simulada)", desfase_reloj_ms=0.0,
+                 bytes_por_s=200_000):
+        self.ip = ip
+        self.carpeta = Path(carpeta or tempfile.mkdtemp(prefix="sim_cam_"))
+        self.carpeta.mkdir(parents=True, exist_ok=True)
+        self.nombre = nombre
+        self.desfase = desfase_reloj_ms
+        self.bytes_por_s = bytes_por_s
+        self.activo = False
+        self.grabando = False
+        self.sesion = ""
+        self.inicio_ms = None
+        self.lock = threading.Lock()
+        self.servidor = None
+        self.sin_red_hasta = 0.0
+
+    def ahora_ms(self):
+        return time.time() * 1000 + self.desfase
+
+    def estado(self):
+        return {"equipo": self.nombre, "rol": "camara", "lista": True, "grabando": self.grabando,
+                "cerrando": False, "sesion": self.sesion, "libre_mb": 20000, "bateria": 80,
+                "fps_pedido": 60, "resolucion": "1920x1080"}
+
+    def iniciar_grabacion(self, sesion):
+        with self.lock:
+            if self.grabando:
+                return
+            self.sesion = "".join(c for c in sesion if c.isalnum() or c in "_-")[:40] or "sesion"
+            self.inicio_ms = self.ahora_ms()
+            self.grabando = True
+
+    def detener_grabacion(self):
+        with self.lock:
+            if not self.grabando:
+                return
+            self.grabando = False
+            dur = (self.ahora_ms() - self.inicio_ms) / 1000
+            datos = bytes((k * 7) % 256 for k in range(int(dur * self.bytes_por_s)))
+            (self.carpeta / f"{self.sesion}.mp4").write_bytes(datos)
+            (self.carpeta / f"{self.sesion}.json").write_text(json.dumps({
+                "sesion": self.sesion, "archivo": f"{self.sesion}.mp4", "equipo": self.nombre,
+                "inicio_ms": self.inicio_ms, "fin_ms": self.ahora_ms(), "duracion_s": round(dur, 3),
+                "cuadros": int(dur * 60), "fps_pedido": 60, "fps_real": 60.0, "resolucion": "1920x1080",
+                "camara": "trasera", "orientacion": "vertical", "posicion": "frontal"}), encoding="utf-8")
+
+    def faro(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.bind((self.ip, 0))
+            while self.activo:
+                if time.time() >= self.sin_red_hasta:
+                    info = {"equipo": self.nombre, "rol": "camara", "modo": "camara", "control": P.PUERTO_CONTROL,
+                            "grabando": self.grabando, "lista": True, "version": "1.2"}
+                    try:
+                        s.sendto(b"IMUM" + json.dumps(info).encode(), ("127.0.0.1", P.PUERTO_DATOS))
+                    except OSError:
+                        pass
+                time.sleep(0.5)
+        finally:
+            s.close()
+
+    def manejador(self):
+        sim = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def enviar(self, codigo, cuerpo, tipo="application/json"):
+                b = cuerpo if isinstance(cuerpo, bytes) else json.dumps(cuerpo).encode()
+                self.send_response(codigo)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                if time.time() < sim.sin_red_hasta:
+                    self.close_connection = True
+                    return
+                u = urllib.parse.urlparse(self.path)
+                q = dict(urllib.parse.parse_qsl(u.query))
+                if u.path in ("/estado", "/camara/estado"):
+                    self.enviar(200, sim.estado())
+                elif u.path == "/camara/hora":
+                    self.enviar(200, {"t_ms": sim.ahora_ms()})
+                elif u.path == "/camara/inicio":
+                    sim.iniciar_grabacion(q.get("sesion", ""))
+                    self.enviar(200, sim.estado())
+                elif u.path == "/camara/fin":
+                    sim.detener_grabacion()
+                    self.enviar(200, sim.estado())
+                elif u.path == "/camara/archivos":
+                    self.enviar(200, [{"nombre": f.name, "bytes": f.stat().st_size}
+                                      for f in sorted(sim.carpeta.iterdir()) if f.is_file()])
+                elif u.path == "/camara/archivo":
+                    f = sim.carpeta / Path(q.get("n", "")).name
+                    if not f.is_file():
+                        self.enviar(404, {"error": "no existe"})
+                    elif f.suffix == ".json":
+                        self.enviar(200, f.read_bytes())
+                    else:
+                        self.enviar(200, f.read_bytes(), "video/mp4")
+                elif u.path == "/camara/borrar":
+                    f = sim.carpeta / Path(q.get("n", "")).name
+                    ok = f.is_file()
+                    if ok:
+                        f.unlink()
+                    self.enviar(200 if ok else 404, {"ok": ok})
+                else:
+                    self.enviar(404, {"error": "ruta desconocida"})
+        return H
+
+    def iniciar(self):
+        self.activo = True
+        self.servidor = ThreadingHTTPServer((self.ip, P.PUERTO_CONTROL), self.manejador())
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+        threading.Thread(target=self.faro, daemon=True).start()
+        return self
+
+    def detener(self):
+        self.activo = False
+        if self.servidor:
+            self.servidor.shutdown()
+            self.servidor.server_close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--frecuencia", type=float, default=1.9)

@@ -2,6 +2,10 @@
 
 Cada equipo se identifica por la dirección IP desde la que llegan sus paquetes, así que el PC
 puede recibir a la vez del celular y de cualquier IMU (M5StickS3, M5StickC Plus2 o ESP32 + MPU-6050).
+
+Los celulares con la pantalla «Cámara» abierta también aparecen como equipos (rol «camara»): no envían
+datos, pero graban video al iniciar el registro y, al detener, el PC descarga el video con el nombre de la
+sesión (video_<cámara>.mp4) a la misma carpeta que los datos de la IMU.
 """
 import collections
 import json
@@ -25,6 +29,8 @@ LISTO_HZ = (95, 105)
 LISTO_PERDIDA_PCT = 1.0
 LISTO_BATERIA_PCT = 20
 LISTO_MEMORIA_KB = 1000          # ~10 minutos de respaldo
+LISTO_VIDEO_MB = 1500            # ~10 minutos de video a 1080p y 60 cuadros por segundo
+ESPERA_VIDEO_S = 30              # lo que puede tardar el celular en cerrar el archivo de video
 
 
 # ---------------------------------------------------------------- control HTTP
@@ -33,6 +39,29 @@ def pedir(ip, ruta, timeout=2.0, binario=False):
     with urllib.request.urlopen(url, timeout=timeout) as r:
         datos = r.read()
     return datos if binario else json.loads(datos.decode("utf-8"))
+
+
+def descargar_a_archivo(ip, ruta, destino, bytes_esperados=None, timeout=60, progreso=None):
+    """Descarga en trozos directo al disco (los videos pesan cientos de MB). Primero a un temporal; si el
+    tamaño no coincide con el esperado, lanza un error y no deja el archivo a medias."""
+    destino = Path(destino)
+    tmp = destino.with_suffix(destino.suffix + ".tmp")
+    url = f"http://{ip}:{P.PUERTO_CONTROL}{ruta}"
+    total = 0
+    with urllib.request.urlopen(url, timeout=timeout) as r, open(tmp, "wb") as f:
+        while True:
+            trozo = r.read(1 << 20)
+            if not trozo:
+                break
+            f.write(trozo)
+            total += len(trozo)
+            if progreso:
+                progreso(total)
+    if bytes_esperados is not None and total != bytes_esperados:
+        tmp.unlink(missing_ok=True)
+        raise IOError(f"descarga incompleta ({total} de {bytes_esperados} bytes)")
+    os.replace(tmp, destino)
+    return total
 
 
 def pedir_reintentando(ip, ruta, intentos=3, espera=1.0, **kw):
@@ -125,15 +154,23 @@ class Equipo:
             v = np.array(self.buf_v) if self.buf_v else np.zeros((0, 6))
         return t, v
 
+    @property
+    def es_camara(self):
+        return (self.faro or {}).get("rol") == "camara"
+
     def activo(self):
         return time.time() - self.ultimo_paquete < 2.0
+
+    def disponible(self):
+        """Se puede usar en un registro: envía datos o, si es una cámara, avisa que está abierta."""
+        return self.activo() or (self.es_camara and time.time() - self.ult_faro < 3.5)
 
     def visible(self):
         """Envía datos o, al menos, avisa que está disponible (modo remoto)."""
         return self.activo() or time.time() - self.ult_faro < 3.5
 
     def en_espera(self):
-        return not self.activo() and time.time() - self.ult_faro < 3.5
+        return not self.es_camara and not self.activo() and time.time() - self.ult_faro < 3.5
 
     def sincronia(self):
         """Estimación del reloj (se recalcula como máximo una vez por segundo)."""
@@ -159,6 +196,8 @@ class Equipo:
     def listo(self):
         """(listo, lista de motivos) para empezar un registro."""
         motivos = []
+        if self.es_camara:
+            return self.listo_camara()
         if self.en_espera():
             return False, ["en espera: el PC lo está encendiendo…"]
         if not self.activo():
@@ -186,6 +225,24 @@ class Equipo:
             motivos.append("reloj aún sin sincronizar")
         elif nivel == "malo":
             motivos.append("sincronización imprecisa (red con mucho retardo)")
+        return len(motivos) == 0, motivos
+
+    def listo_camara(self):
+        motivos = []
+        if time.time() - self.ult_faro > 3.5:
+            return False, ["la cámara no responde (¿se cerró la pantalla Cámara?)"]
+        est = self.estado or {}
+        f = self.faro or {}
+        if not f.get("lista", est.get("lista", True)):
+            motivos.append("la cámara se está preparando…")
+        if (est.get("grabando") or f.get("grabando")) and not self.grabando:
+            motivos.append("ya está grabando otra sesión")
+        libre = est.get("libre_mb")
+        if libre is not None and libre < LISTO_VIDEO_MB:
+            motivos.append(f"poca memoria para el video ({libre} MB)")
+        bat = est.get("bateria", -1)
+        if bat is not None and 0 <= bat < LISTO_BATERIA_PCT:
+            motivos.append(f"batería baja ({bat} %)")
         return len(motivos) == 0, motivos
 
 
@@ -482,6 +539,115 @@ def cerrar_y_bajar(info, sesion, carpeta, mensajes, intentos=3):
         return [], fin_ok, False
 
 
+# ---------------------------------------------------------------- cámaras
+def medir_reloj_camara(ip, veces=5):
+    """Diferencia entre el reloj del celular y el del PC, con la consulta de menor retardo (como NTP).
+    Devuelve (reloj_celular − reloj_PC en ms, retardo de ida y vuelta en ms) o None."""
+    mejor = None
+    for _ in range(veces):
+        try:
+            t0 = time.time()
+            r = pedir(ip, "/camara/hora", timeout=2)
+            t1 = time.time()
+        except Exception:  # noqa: BLE001
+            continue
+        rtt = (t1 - t0) * 1000
+        desfase = r["t_ms"] - (t0 + t1) / 2 * 1000
+        if mejor is None or rtt < mejor[1]:
+            mejor = (desfase, rtt)
+    return (round(mejor[0], 1), round(mejor[1], 1)) if mejor else None
+
+
+def iniciar_camara(info, sesion):
+    """Ordena grabar a la cámara y guarda la diferencia de relojes medida justo antes."""
+    info["reloj"] = medir_reloj_camara(info["ip"])
+    est = pedir_reintentando(info["ip"], "/camara/inicio?sesion=" + urllib.parse.quote(sesion), intentos=3, timeout=4)
+    if not est.get("grabando"):
+        raise RuntimeError(est.get("error") or "la cámara no empezó a grabar")
+    info["inicio_pc"] = time.time()
+    return est
+
+
+def resumen_video(info, meta_video=None, archivo=None, bytes_=0, ok=False):
+    m = meta_video or {}
+    rel = info.get("reloj")
+    r = {"equipo": info["nombre"], "ip": info["ip"], "etiqueta": info["etiqueta"], "tipo": "camara",
+         "archivo": archivo, "bytes": bytes_, "con_video": ok,
+         "fps_pedido": m.get("fps_pedido"), "fps_real": m.get("fps_real"), "cuadros": m.get("cuadros"),
+         "duracion_s": m.get("duracion_s"), "resolucion": m.get("resolucion"), "camara": m.get("camara"),
+         "orientacion": m.get("orientacion"), "posicion": m.get("posicion"),
+         "inicio_celular_ms": m.get("inicio_ms"),
+         "reloj_celular_menos_pc_ms": rel[0] if rel else None, "retardo_red_ms": rel[1] if rel else None}
+    if m.get("inicio_ms") is not None and rel:
+        # hora del PC en el primer cuadro (aprox.; la sincronización fina se hace con los saltos)
+        inicio_pc = (m["inicio_ms"] - rel[0]) / 1000
+        r["inicio_pc"] = round(inicio_pc, 3)
+        r["inicio_pc_hora"] = datetime.fromtimestamp(inicio_pc).isoformat(timespec="milliseconds")
+    if m.get("error"):
+        r["error_celular"] = m["error"]
+    return r
+
+
+def cerrar_y_bajar_video(info, sesion, carpeta, mensajes, progreso=lambda t: None, intentos=3):
+    """Detiene la cámara (si sigue grabando esta sesión), espera a que cierre el archivo y descarga el
+    video y sus datos. Devuelve (resumen, descarga_ok)."""
+    ip, etiqueta = info["ip"], info["etiqueta"]
+    try:
+        est = pedir_reintentando(ip, "/camara/estado", intentos=intentos, timeout=3)
+        if est.get("grabando") and est.get("sesion") == sesion:
+            pedir_reintentando(ip, "/camara/fin", intentos=intentos, timeout=5)
+        limite = time.time() + ESPERA_VIDEO_S
+        while time.time() < limite:
+            est = pedir_reintentando(ip, "/camara/estado", intentos=intentos, timeout=3)
+            if not est.get("grabando") and not est.get("cerrando"):
+                break
+            time.sleep(0.5)
+        lista = {f["nombre"]: f["bytes"] for f in pedir_reintentando(ip, "/camara/archivos", intentos=intentos, timeout=5)}
+    except Exception as e:  # noqa: BLE001
+        mensajes.append(f"{info['nombre']}: no respondió al detener la cámara ({e}).")
+        return resumen_video(info), False
+    if f"{sesion}.mp4" not in lista:
+        mensajes.append(f"{info['nombre']}: el celular no tiene el video {sesion}.mp4.")
+        return resumen_video(info), False
+    meta_video = {}
+    try:
+        meta_video = pedir_reintentando(ip, "/camara/archivo?n=" + urllib.parse.quote(f"{sesion}.json"),
+                                        intentos=intentos, timeout=10)
+        escribir_json(carpeta / f"video_{etiqueta}.json", meta_video)
+    except Exception:  # noqa: BLE001
+        pass
+    archivo = f"video_{etiqueta}.mp4"
+    tam = lista[f"{sesion}.mp4"]
+    for k in range(intentos):
+        try:
+            progreso(f"Descargando el video de {info['nombre']} ({tam / 1e6:.0f} MB)…")
+            descargar_a_archivo(ip, "/camara/archivo?n=" + urllib.parse.quote(f"{sesion}.mp4"), carpeta / archivo,
+                                bytes_esperados=tam, timeout=60)
+            return resumen_video(info, meta_video, archivo, tam, True), True
+        except Exception as e:  # noqa: BLE001
+            if k == intentos - 1:
+                mensajes.append(f"{info['nombre']}: no se pudo descargar el video ({e}).")
+            time.sleep(1.5)
+    return resumen_video(info, meta_video), False
+
+
+def actualizar_video_en_sesion(carpeta, resumen):
+    meta = leer_json(carpeta / "sesion.json", {}) or {}
+    vids = [v for v in meta.get("videos", []) if v.get("etiqueta") != resumen["etiqueta"]]
+    vids.append(resumen)
+    meta["videos"] = vids
+    meta["pendientes"] = [p for p in meta.get("pendientes", []) if p != resumen["etiqueta"]]
+    escribir_json(carpeta / "sesion.json", meta)
+
+
+def borrar_video_en_camara(ip, sesion):
+    for n in (f"{sesion}.mp4", f"{sesion}.json"):
+        try:
+            pedir(ip, "/camara/borrar?n=" + urllib.parse.quote(n), timeout=3)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def actualizar_equipo_en_sesion(carpeta, resumen):
     meta = leer_json(carpeta / "sesion.json", {}) or {}
     eqs = [e for e in meta.get("equipos", []) if e.get("etiqueta") != resumen["etiqueta"]]
@@ -500,6 +666,20 @@ def procesar_pendientes(base, equipos_activos, mensajes=None):
         return mensajes
     quedan = []
     for p in lista:
+        if p.get("tipo") == "camara":
+            eq = next((e for e in equipos_activos if e.es_camara and e.disponible() and
+                       (e.nombre == p["nombre"] or e.ip == p["ip"])), None)
+            if eq is None:
+                quedan.append(p)
+                continue
+            carpeta = Path(p["carpeta"])
+            resumen, ok = cerrar_y_bajar_video(dict(p, ip=eq.ip), p["sesion"], carpeta, mensajes, intentos=2)
+            if not ok:
+                quedan.append(p)
+                continue
+            actualizar_video_en_sesion(carpeta, resumen)
+            mensajes.append(f"{p['nombre']}: video pendiente de {p['sesion']} descargado ({resumen['archivo']}).")
+            continue
         eq = next((e for e in equipos_activos if e.control and e.activo() and
                    ((p.get("mac") and e.mac == p.get("mac")) or (not p.get("mac") and e.ip == p["ip"]))), None)
         if eq is None:
@@ -524,8 +704,18 @@ def procesar_pendientes(base, equipos_activos, mensajes=None):
 def finalizar(carpeta, equipos_info, meta, mensajes, progreso=lambda t: None, recuperada=False):
     """Cierra una sesión (normal o recuperada): /fin, descarga, unión y sesion.json."""
     base = Path(meta["base"])
-    resumen, pendientes = [], []
+    resumen, pendientes, videos = [], [], []
     for info in equipos_info:
+        if info.get("tipo") == "camara":
+            progreso(f"Deteniendo la cámara {info['nombre']}…")
+            r, ok = cerrar_y_bajar_video(info, meta["sesion"], carpeta, mensajes, progreso)
+            if not ok:
+                pendientes.append(info["etiqueta"])
+                agregar_pendiente(base, {**info, "carpeta": str(carpeta), "sesion": meta["sesion"]})
+                mensajes.append(f"{info['nombre']}: el video quedó en el celular; se descargará solo cuando la "
+                                "pantalla Cámara vuelva a estar abierta en la red.")
+            videos.append(r)
+            continue
         tramos, fin_ok, ok = [], False, False
         if info.get("control"):
             progreso(f"Cerrando y descargando el respaldo de {info['nombre']}…")
@@ -541,7 +731,8 @@ def finalizar(carpeta, equipos_info, meta, mensajes, progreso=lambda t: None, re
                             "vuelva a la red (o con «Recuperar respaldos»).")
         resumen.append(r)
     meta = dict(meta)
-    meta.update({"equipos": resumen, "mensajes": mensajes, "pendientes": pendientes, "recuperada": recuperada})
+    meta.update({"equipos": resumen, "videos": videos, "mensajes": mensajes, "pendientes": pendientes,
+                 "recuperada": recuperada})
     escribir_json(carpeta / "sesion.json", meta)
     (carpeta / "en_curso.json").unlink(missing_ok=True)
     return meta
@@ -591,6 +782,9 @@ def descartar_sesion(carpeta, base):
     for e in meta.get("equipos", []):
         if e.get("con_respaldo") or e.get("ip"):
             borrar_respaldo_en_equipo(e["ip"], meta.get("sesion", Path(carpeta).name))
+    for v in meta.get("videos", []):
+        if v.get("ip"):
+            borrar_video_en_camara(v["ip"], meta.get("sesion", Path(carpeta).name))
     return mover_a_descartadas(carpeta, base)
 
 
@@ -626,9 +820,22 @@ class Registro:
             viejo.unlink()
         self.inicio = datetime.now()
         self.infos = [{"ip": eq.ip, "mac": eq.mac, "nombre": eq.nombre, "etiqueta": etiqueta_archivo(eq),
-                       "control": bool(eq.control)} for eq in self.equipos]
+                       "control": bool(eq.control), **({"tipo": "camara"} if eq.es_camara else {})}
+                      for eq in self.equipos]
+        escribir_json(self.carpeta / "en_curso.json", {**self.meta_base(), "equipos_info": self.infos})
+        # primero las cámaras, para que el video ya esté corriendo cuando empiecen los datos
+        for eq, info in zip(self.equipos, self.infos):
+            if info.get("tipo") != "camara":
+                continue
+            try:
+                iniciar_camara(info, self.sesion)
+                eq.grabando = True
+            except Exception as e:  # noqa: BLE001
+                self.mensajes.append(f"{eq.nombre}: la cámara no empezó a grabar ({e}).")
         escribir_json(self.carpeta / "en_curso.json", {**self.meta_base(), "equipos_info": self.infos})
         for eq, info in zip(self.equipos, self.infos):
+            if info.get("tipo") == "camara":
+                continue
             with eq.lock:
                 eq.diario = open(self.carpeta / f"vivo_{info['etiqueta']}.dat", "ab")
                 eq.rec_recibidos = eq.rec_perdidos = eq.rec_reinicios = 0
@@ -652,6 +859,14 @@ class Registro:
         los equipos, borra su respaldo de esta sesión y mueve lo guardado a _descartadas."""
         self._cerrar_diarios()
         for info in self.infos:
+            if info.get("tipo") == "camara":
+                try:
+                    pedir_reintentando(info["ip"], "/camara/fin", intentos=2, timeout=3)
+                    time.sleep(1.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                borrar_video_en_camara(info["ip"], self.sesion)
+                continue
             if info.get("control"):
                 try:
                     pedir_reintentando(info["ip"], "/fin", intentos=2, timeout=2)
@@ -663,6 +878,13 @@ class Registro:
 
     def detener(self, progreso=lambda txt: None):
         fin = datetime.now()
+        # las cámaras se detienen de inmediato (la descarga del video viene después)
+        for info in self.infos:
+            if info.get("tipo") == "camara":
+                try:
+                    pedir_reintentando(info["ip"], "/camara/fin", intentos=2, timeout=3)
+                except Exception:  # noqa: BLE001
+                    pass
         for eq in self.equipos:
             with eq.lock:
                 eq.grabando = False

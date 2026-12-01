@@ -114,7 +114,7 @@ jobs:
           body: |
             Compilado automáticamente desde ${{ github.sha }}.
             - IMU_Marcha_Windows.zip: app de Windows (descomprimir y abrir IMU_Marcha.exe).
-            - IMU_Marcha.apk: app Android (compatibilidad, emisor y receptor).
+            - IMU_Marcha.apk: app Android (compatibilidad, emisor, receptor y cámara).
             - imu_marcha.ino: firmware para M5StickS3, M5StickC Plus2 o ESP32 + MPU-6050.
           files: art/*
           make_latest: true

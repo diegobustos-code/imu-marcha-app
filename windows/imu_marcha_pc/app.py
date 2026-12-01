@@ -237,7 +237,7 @@ class PestanaRegistro(QtWidgets.QWidget):
                 self.escribir(f"No se pudo iniciar el simulador: {e}")
 
     def equipos_elegidos(self):
-        return [eq for eq in self.rx.lista() if self.usar.get(eq.ip, True) and eq.activo()]
+        return [eq for eq in self.rx.lista() if self.usar.get(eq.ip, True) and eq.disponible()]
 
     def refrescar(self):
         if self.rx.error:
@@ -258,7 +258,11 @@ class PestanaRegistro(QtWidgets.QWidget):
             total = eq.recibidos + eq.perdidos
             pct = 100 * eq.perdidos / total if total else 0
             bat = eq.estado.get("bateria", -1) if eq.estado else -1
-            if eq.grabando:
+            if eq.es_camara:
+                pos = (eq.faro or {}).get("posicion") or ""
+                est = ("● GRABANDO VIDEO" if eq.grabando else
+                       ("cámara lista" if eq.disponible() else "cámara sin respuesta")) + (f" · {pos}" if pos else "")
+            elif eq.grabando:
                 est = f"● GRABANDO ({eq.rec_recibidos} paq.)"
             elif eq.en_espera():
                 est = "en espera: encendiendo…" if self.rx.encender_solos else "en espera (modo remoto)"
@@ -282,8 +286,15 @@ class PestanaRegistro(QtWidgets.QWidget):
                 it.setText(str(txt))
                 it.setForeground(QtGui.QColor(colores.get(j, texto)))
             self.tabla.item(i, 1).setToolTip(f"IP {eq.ip}\nPaquetes recibidos {eq.recibidos}, perdidos {eq.perdidos} ({pct:.1f} %)")
-            self.tabla.item(i, 4).setToolTip("\n".join(motivos) if motivos else
-                                             f"{hz:.0f} muestras/s, {perd:.1f} % perdidos, control remoto OK")
+            if eq.es_camara:
+                est_c = eq.estado or {}
+                self.tabla.item(i, 4).setToolTip("\n".join(motivos) if motivos else
+                                                 f"Cámara lista: {est_c.get('resolucion', '?')} a "
+                                                 f"{est_c.get('fps_pedido', '?')} cuadros/s, "
+                                                 f"{est_c.get('libre_mb', '?')} MB libres")
+            else:
+                self.tabla.item(i, 4).setToolTip("\n".join(motivos) if motivos else
+                                                 f"{hz:.0f} muestras/s, {perd:.1f} % perdidos, control remoto OK")
             if sinc:
                 self.tabla.item(i, 3).setToolTip(
                     f"Desfase con el reloj del PC estimado en {sinc['ventanas']} ventanas de 2 s\n"
@@ -345,6 +356,20 @@ class PestanaRegistro(QtWidgets.QWidget):
     def revisar_alertas(self):
         avisos = []
         for eq in self.registro.equipos:
+            if eq.es_camara:
+                sin_aviso = time.time() - eq.ult_faro
+                if sin_aviso > 4:
+                    avisos.append((f"{eq.ip}-cam", f"{eq.nombre}: la cámara no responde hace {sin_aviso:.0f} s "
+                                   "(¿se cerró la pantalla Cámara o se fue de la red?). El celular sigue grabando "
+                                   "si la pantalla está abierta."))
+                est = eq.estado or {}
+                if est and est.get("grabando") is False and eq.grabando and time.time() - self.inicio > 5:
+                    avisos.append((f"{eq.ip}-camgrab", f"{eq.nombre}: la cámara dejó de grabar "
+                                   f"({est.get('error') or 'sin motivo informado'})."))
+                bat = est.get("bateria", -1)
+                if bat is not None and 0 <= bat < 15:
+                    avisos.append((f"{eq.ip}-bat", f"{eq.nombre}: batería baja ({bat} %)."))
+                continue
             sin_datos = time.time() - eq.ultimo_paquete
             if sin_datos > 3:
                 avisos.append((f"{eq.ip}-datos", f"{eq.nombre}: no llegan datos hace {sin_datos:.0f} s "
@@ -439,7 +464,7 @@ class PestanaRegistro(QtWidgets.QWidget):
 
     def _estado(self, eq):
         try:
-            eq.estado = pedir(eq.ip, "/estado", timeout=1.5)
+            eq.estado = pedir(eq.ip, "/camara/estado" if eq.es_camara else "/estado", timeout=1.5)
         except Exception:
             pass
 
@@ -550,6 +575,15 @@ class PestanaRegistro(QtWidgets.QWidget):
         if meta:
             for m in meta["mensajes"]:
                 self.escribir(m)
+            for v in meta.get("videos", []):
+                if v.get("con_video"):
+                    fps = f"{v['fps_real']:.1f}" if v.get("fps_real") else "?"
+                    self.escribir(f"{v['equipo']}: video {v['archivo']} ({v['bytes'] / 1e6:.0f} MB, "
+                                  f"{v.get('duracion_s') or '?'} s, {fps} cuadros/s reales)")
+                    if v.get("fps_real") and v.get("fps_pedido") and v["fps_real"] < 0.9 * v["fps_pedido"]:
+                        self.escribir(f"   ⚠ grabó a {fps} cuadros/s y se pidieron {v['fps_pedido']}.")
+                else:
+                    self.escribir(f"{v['equipo']}: el video no se descargó (queda pendiente).")
             for e in meta["equipos"]:
                 self.escribir(f"{e['equipo']}: {e['muestras']} muestras ({e['duracion_s']} s); perdidos en vivo "
                               f"{e['perdidos_en_vivo']}, recuperados del respaldo {e['recuperados_del_respaldo']}, "
@@ -764,6 +798,19 @@ class PestanaProcesar(QtWidgets.QWidget):
         else:
             self.lbl_meta.setText("Sin sesion.json (carpeta creada a mano).")
         self.puntos = None
+        videos = sorted(carpeta.glob("video_*.mp4"))
+        if videos and not self.ed_video.text().startswith(str(carpeta)):
+            self.ed_video.setText(str(videos[0]))
+            info_v = carpeta / (videos[0].stem + ".json")
+            try:
+                fps_real = json.loads(info_v.read_text(encoding="utf-8")).get("fps_real")
+                if fps_real:
+                    self.sp_fps.setValue(round(float(fps_real), 2))
+            except Exception:  # noqa: BLE001
+                pass
+            if len(videos) > 1:
+                self.ed_video.setToolTip("Esta sesión tiene varios videos:\n" + "\n".join(v.name for v in videos) +
+                                         "\nUsa «Elegir…» para cambiar de cámara.")
         pts = carpeta / "puntos_video.csv"
         if pts.exists():
             self.puntos = pd.read_csv(pts)
@@ -1067,7 +1114,11 @@ ajusta a mano en <i>Procesar</i> alineando el inicio de la marcha (en la caminat
 <li><b>Detener.</b> Al detener, el PC descarga el respaldo del equipo y rellena lo que se perdió por WiFi.
 Se guardan <i>imu_&lt;equipo&gt;.csv</i> (mismas columnas que ver_imu.py), el respaldo .bin, la hora de llegada de cada
 paquete y <i>sesion.json</i>.</li>
-<li><b>Procesar.</b> Copia el video del celular-cámara, elige la sesión y el video, extrae los puntos con MediaPipe,
+<li><b>Cámara.</b> En el celular que filma, abre la pestaña <i>4. Cámara</i> de la app Android y deja la pantalla
+abierta: aparece en la tabla como cámara. Al iniciar el registro empieza a grabar sola, y al detener el PC baja el video
+con el nombre de la sesión (<i>video_&lt;cámara&gt;.mp4</i>) a la misma carpeta de la IMU, junto con los cuadros por segundo
+reales y la diferencia de reloj medida.</li>
+<li><b>Procesar.</b> Elige la sesión (el video de la cámara se carga solo si se grabó desde la app), extrae los puntos con MediaPipe,
 revisa la sincronización y el tramo, y calcula. El resultado se agrega a <i>resultados_etapa2.csv</i>.</li>
 <li><b>Concordancia.</b> Bland-Altman e ICC con los criterios fijados en el plan (sesgo ±0,05 Hz, límites ±0,10 Hz,
 ICC ≥ 0,90 global y ≥ 0,75 a velocidad normal).</li>

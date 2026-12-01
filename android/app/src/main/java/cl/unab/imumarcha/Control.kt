@@ -16,6 +16,9 @@ import java.net.URLDecoder
  * y dos propias del celular, para encenderlo y apagarlo desde el PC sin tocar el teléfono:
  *   /emisor/iniciar[?modo=sensores|simulada&frec=1.9&destino=IP]   (por defecto envía al PC que lo pide)
  *   /emisor/detener
+ * y las de la pantalla Cámara (el PC la enciende al iniciar el registro y baja el video al detener):
+ *   /camara/estado  /camara/hora  /camara/inicio?sesion=X  /camara/fin  /camara/archivos
+ *   /camara/archivo?n=X.mp4  /camara/borrar?n=X.mp4
  */
 class Control(private val ctx: android.content.Context, private val carpeta: File) : Thread("control") {
     @Volatile var activo = true
@@ -74,6 +77,43 @@ class Control(private val ctx: android.content.Context, private val carpeta: Fil
                     else { e.iniciarGrabacion(args["sesion"] ?: ""); json(out, 200, estado(e)) }
                 }
                 "/fin" -> { e?.detenerGrabacion(); json(out, 200, estado(e)) }
+                "/camara/hora" -> json(out, 200, "{\"t_ms\":${System.currentTimeMillis()}}")
+                "/camara/estado" -> json(out, 200, Global.camara?.estadoJson() ?: CamaraActivity.estadoCerrada(ctx))
+                "/camara/inicio" -> {
+                    val err = Global.enCamara { it.iniciar(args["sesion"] ?: "") }
+                    if (err != null) json(out, 409, "{\"error\":${org.json.JSONObject.quote(err)},\"grabando\":false}")
+                    else json(out, 200, Global.camara?.estadoJson() ?: "{}")
+                }
+                "/camara/fin" -> {
+                    Global.enCamara { it.detener(); null }
+                    json(out, 200, Global.camara?.estadoJson() ?: CamaraActivity.estadoCerrada(ctx))
+                }
+                "/camara/archivos" -> {
+                    val lista = (Global.carpetaVideos(ctx).listFiles() ?: emptyArray()).filter { it.isFile }.sortedBy { it.name }
+                    json(out, 200, lista.joinToString(",", "[", "]") {
+                        "{\"nombre\":\"${it.name}\",\"bytes\":${it.length()}}"
+                    })
+                }
+                "/camara/archivo" -> {
+                    val f = archivoSeguro(args["n"], Global.carpetaVideos(ctx))
+                    val c = Global.camara
+                    if (f == null || !f.isFile) json(out, 404, "{\"error\":\"no existe\"}")
+                    else if (c != null && (c.grabando || c.cerrando) && f.nameWithoutExtension == c.sesion)
+                        json(out, 409, "{\"error\":\"grabando\"}")
+                    else {
+                        val tipo = if (f.name.endsWith(".json")) "application/json" else "video/mp4"
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: $tipo\r\n" +
+                            "Content-Length: ${f.length()}\r\nConnection: close\r\n\r\n").toByteArray())
+                        f.inputStream().use { it.copyTo(out, 1 shl 16) }
+                        out.flush()
+                    }
+                }
+                "/camara/borrar" -> {
+                    val f = archivoSeguro(args["n"], Global.carpetaVideos(ctx))
+                    val c = Global.camara
+                    val ok = f != null && f.isFile && !(c != null && c.grabando && f.nameWithoutExtension == c.sesion) && f.delete()
+                    json(out, if (ok) 200 else 404, if (ok) "{\"ok\":true}" else "{\"error\":\"no se pudo borrar\"}")
+                }
                 "/archivos" -> {
                     val lista = (carpeta.listFiles() ?: emptyArray()).filter { it.isFile }.sortedBy { it.name }
                     json(out, 200, lista.joinToString(",", "[", "]") {
@@ -101,9 +141,9 @@ class Control(private val ctx: android.content.Context, private val carpeta: Fil
         }
     }
 
-    private fun archivoSeguro(n: String?): File? {
+    private fun archivoSeguro(n: String?, dentro: File = carpeta): File? {
         if (n.isNullOrEmpty() || n.contains("/") || n.contains("\\") || n.contains("..")) return null
-        return File(carpeta, n)
+        return File(dentro, n)
     }
 
     private fun estado(e: Emisor?): String {
