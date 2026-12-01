@@ -106,7 +106,7 @@ class CamaraActivity : ComponentActivity() {
         ui.post(refresco)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) abrirCamara()
         else { ultimoError = "sin permiso para usar la cámara"; actualizarTexto() }
