@@ -22,7 +22,7 @@ from . import registro as RG
 from .registro import Receptor, Registro, carpeta_sesion, nombre_sesion, pedir
 
 CARPETA_POR_DEFECTO = r"F:\Practica_I\Etapa2_datos"
-CONDICIONES = ["normal", "lenta", "rapida", "caminata_1min", "prueba"]
+CONDICIONES = ["normal", "lenta", "rapida", "caminata_1min", "tug", "sppb_equilibrio", "tau", "sppb_marcha_4m", "5xsts", "prueba"]
 AZUL = "#1F5FA8"
 NARANJA = "#D65C28"
 pg.setConfigOptions(antialias=True, background="w", foreground="#333")
