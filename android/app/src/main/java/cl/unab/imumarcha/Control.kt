@@ -19,7 +19,7 @@ import java.net.URLDecoder
  * y las de la pantalla Cámara (el PC la enciende al iniciar el registro y baja el video al detener):
  *   /camara/estado  /camara/hora  /camara/inicio?sesion=X  /camara/fin  /camara/archivos
  *   /camara/archivo?n=X.mp4  /camara/borrar?n=X.mp4
- *   /camara/config?lente=delantera|trasera&fps=60|30&calidad=1080p|720p&posicion=frontal|lateral|otra
+ *   /camara/config?lente=delantera|trasera&fps=60|30&calidad=1080p|720p&posicion=frontal|lateral|otra&peso=normal|liviano|mínimo
  */
 class Control(private val ctx: android.content.Context, private val carpeta: File) : Thread("control") {
     @Volatile var activo = true
@@ -88,7 +88,7 @@ class Control(private val ctx: android.content.Context, private val carpeta: Fil
                 "/camara/config" -> {
                     val err = Global.enCamara {
                         it.configurar(lente = args["lente"], fps = args["fps"]?.toIntOrNull(),
-                            calidad = args["calidad"], posicion = args["posicion"])
+                            calidad = args["calidad"], posicion = args["posicion"], pesoPedido = args["peso"])
                     }
                     if (err != null) json(out, 409, "{\"error\":${org.json.JSONObject.quote(err)}}")
                     else json(out, 200, Global.camara?.estadoJson() ?: "{}")

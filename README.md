@@ -41,7 +41,13 @@ delantera), orientación (vertical u horizontal), cuadros por segundo (60 o 30) 
 **⟲ Usar la delantera / Usar la trasera**, junto a «Grabar a mano», cambia de cámara con un toque. También se
 cambia desde el PC: en la app de Windows, **clic derecho sobre la fila de la cámara** (cámara, cuadros por segundo
 y calidad; no mientras graba). La cámara delantera de muchos celulares no admite 60 cuadros por segundo: en ese
-caso graba a 30, lo avisa en la pantalla y en la tabla del PC, y el `.json` del video lo registra. La sincronización fina sigue haciéndose con los saltos: la hora del inicio sirve para ubicar
+caso graba a 30, lo avisa en la pantalla y en la tabla del PC, y el `.json` del video lo registra.
+
+**Tamaño del video.** «Normal» deja la tasa que elige el celular (del orden de 100 MB por minuto a 1080p).
+«Liviano» la fija en 4 Mbit/s (unos 30 MB por minuto) y «mínimo» en 2 Mbit/s (unos 15 MB por minuto). Para
+MediaPipe basta con liviano o mínimo, porque la persona ocupa buena parte del cuadro; la cadencia (unos 2 Hz) se
+mide igual a 30 cuadros por segundo. Lo más liviano que sigue siendo cómodo: 720p, 30 cuadros por segundo y
+«mínimo». Se elige en la pantalla Cámara o con clic derecho en la tabla del PC. La sincronización fina sigue haciéndose con los saltos: la hora del inicio sirve para ubicar
 el video, pero el reloj del celular y el de la IMU no coinciden al milisegundo.
 
 **Red:** un video de 1 minuto a 1080p pesa del orden de 100 MB. La red que crea la propia IMU (IMU-Marcha) es
@@ -149,7 +155,7 @@ cambia con estos desvíos pequeños.
 | `/emisor/iniciar`, `/emisor/detener` | Solo el celular: enciende o apaga el envío de datos desde el PC |
 | `/camara/estado`, `/camara/hora` | Solo la pantalla Cámara: estado (lista, grabando, cerrando, memoria, batería) y hora del celular en ms |
 | `/camara/inicio?sesion=X`, `/camara/fin` | Empieza y termina el video `X.mp4` |
-| `/camara/config?lente=delantera&fps=30&calidad=720p` | Cambia la cámara, los cuadros por segundo o la calidad (cualquiera de las tres; no mientras graba) |
+| `/camara/config?lente=delantera&fps=30&calidad=720p&peso=liviano` | Cambia la cámara, los cuadros por segundo, la calidad o el tamaño del video (no mientras graba) |
 | `/camara/archivos`, `/camara/archivo?n=X.mp4`, `/camara/borrar?n=X.mp4` | Lista, descarga y borra los videos y sus `.json` |
 
 ### Celular en modo remoto

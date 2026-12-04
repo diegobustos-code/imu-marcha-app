@@ -72,6 +72,7 @@ class PestanaRegistro(QtWidgets.QWidget):
         super().__init__()
         self.rx = receptor
         self.registro = None
+        self.deteniendo = False
         self.inicio = 0.0
         self.simulador = None
         self.trabajo = None
@@ -393,7 +394,9 @@ class PestanaRegistro(QtWidgets.QWidget):
                     fd = A.espectro(vg, P.FS)[0]
                     self.l_fd.setValue(fd); self.l_fd.show()
                     self.lbl_fd.setText(f"Frecuencia dominante: {fd:.2f} Hz ({fd * 60:.0f} pasos/min)")
-        if self.registro:
+        if self.registro and self.deteniendo:
+            self.lbl_alerta.hide()          # al detener, los equipos dejan de grabar a propósito: no es una alerta
+        elif self.registro:
             seg = time.time() - self.inicio
             self.lbl_tiempo.setText(f"● GRABANDO {self.registro.sesion} · {seg:5.1f} s")
             self.revisar_alertas()
@@ -572,6 +575,8 @@ class PestanaRegistro(QtWidgets.QWidget):
             self.btn.setObjectName("detener"); self.btn.style().unpolish(self.btn); self.btn.style().polish(self.btn)
         else:
             reg = self.registro
+            self.deteniendo = True
+            self.lbl_alerta.hide()
             self.btn.setEnabled(False)
             self.lbl_tiempo.setText("Deteniendo y descargando respaldos…")
 
@@ -623,6 +628,7 @@ class PestanaRegistro(QtWidgets.QWidget):
 
     def registro_terminado(self, meta):
         self.registro = None
+        self.deteniendo = False
         self.alertas_vistas.clear()
         self.lbl_alerta.hide()
         self.btn.setEnabled(True)
@@ -680,7 +686,10 @@ class PestanaRegistro(QtWidgets.QWidget):
                     ("60 cuadros por segundo", "fps=60", est.get("fps_pedido") == 60),
                     ("30 cuadros por segundo", "fps=30", est.get("fps_pedido") == 30), None,
                     ("1080p", "calidad=1080p", est.get("resolucion") == "1080p"),
-                    ("720p", "calidad=720p", est.get("resolucion") == "720p")]
+                    ("720p", "calidad=720p", est.get("resolucion") == "720p"), None,
+                    ("Video normal (~100 MB por minuto a 1080p)", "peso=normal", est.get("peso") == "normal"),
+                    ("Video liviano (~30 MB por minuto)", "peso=liviano", est.get("peso") == "liviano"),
+                    ("Video mínimo (~15 MB por minuto)", "peso=minimo", est.get("peso") == "mínimo")]
         for o in opciones:
             if o is None:
                 menu.addSeparator()
@@ -694,7 +703,8 @@ class PestanaRegistro(QtWidgets.QWidget):
             r = pedir(eq.ip, "/camara/config?" + elegida.data(), timeout=5)
             eq.estado = r
             self.escribir(f"{eq.nombre}: cámara {r.get('camara')}, {r.get('fps_usado') or r.get('fps_pedido')} cuadros/s, "
-                          f"{r.get('resolucion')}" + (f" · ⚠ {r['aviso']}" if r.get("aviso") else ""))
+                          f"{r.get('resolucion')}, video {r.get('peso', 'normal')}" +
+                          (f" · ⚠ {r['aviso']}" if r.get("aviso") else ""))
         except urllib.error.HTTPError as e:
             try:
                 motivo = json.loads(e.read().decode("utf-8")).get("error", str(e))

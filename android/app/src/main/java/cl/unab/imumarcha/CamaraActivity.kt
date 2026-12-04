@@ -86,11 +86,16 @@ class CamaraActivity : ComponentActivity() {
     private val calidades = listOf("1080p", "720p")
     private val lentes = listOf("trasera", "delantera")
     private val orientaciones = listOf("vertical", "horizontal")
+    // peso del video: «normal» deja la tasa del celular (~100 MB por minuto a 1080p); las otras la fijan.
+    // Para MediaPipe basta con «liviano» o «mínimo»: la persona ocupa buena parte del cuadro.
+    private val pesos = listOf("normal", "liviano", "mínimo")
+    private val bitsPorPeso = mapOf("liviano" to 4_000_000, "mínimo" to 2_000_000)
     val posicion get() = prefs.getString("posicion", "frontal") ?: "frontal"
     private val fps get() = prefs.getInt("fps", 60)
     private val calidad get() = prefs.getString("calidad", "1080p") ?: "1080p"
     private val lente get() = prefs.getString("lente", "trasera") ?: "trasera"
     private val orientacion get() = prefs.getString("orientacion", "vertical") ?: "vertical"
+    private val peso get() = prefs.getString("peso", "normal") ?: "normal"
 
     private val nombreEquipo get() = "Cámara $posicion (${Build.MANUFACTURER} ${Build.MODEL})"
 
@@ -157,10 +162,13 @@ class CamaraActivity : ComponentActivity() {
             selector(orientaciones, orientaciones.indexOf(orientacion).coerceAtLeast(0)) {
                 if (orientaciones[it] != orientacion) { prefs.edit().putString("orientacion", orientaciones[it]).apply(); recreate() }
             },
+            selector(pesos, pesos.indexOf(peso).coerceAtLeast(0)) {
+                if (pesos[it] != peso) { prefs.edit().putString("peso", pesos[it]).apply(); abrirCamara() }
+            },
         )
         // dos filas con su nombre encima, para que se vea qué es cada opción
-        val nombres = listOf("Posición", "Cuadros/s", "Calidad", "Cámara", "Orientación")
-        for (filaIdx in listOf(listOf(0, 3, 4), listOf(1, 2))) {
+        val nombres = listOf("Posición", "Cuadros/s", "Calidad", "Cámara", "Orientación", "Tamaño del video")
+        for (filaIdx in listOf(listOf(0, 3, 4), listOf(1, 2, 5))) {
             val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, 0) }
             for (i in filaIdx) {
                 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(2), 0, px(2), 0) }
@@ -227,7 +235,8 @@ class CamaraActivity : ComponentActivity() {
         txtEstado.text = buildString {
             append(estado)
             append("\n$nombreEquipo · ${if (red != null) "IP $red" else "sin WiFi: conéctate a la red del PC"}")
-            append("\n$calidad a $fps cuadros por segundo · cámara $lente · $orientacion · ${libreMb()} MB libres")
+            append("\n$calidad a ${if (fpsUsado > 0) fpsUsado else fps} cuadros por segundo · cámara $lente · $orientacion")
+            append("\nVideo ${peso} (${mbPorMinuto()}) · ${libreMb()} MB libres")
             if (avisoFps.isNotEmpty()) append("\n⚠ $avisoFps")
             ultimoError?.let { append("\n⚠ $it") }
         }
@@ -252,9 +261,10 @@ class CamaraActivity : ComponentActivity() {
                 val preview = Preview.Builder().build()
                 preview.setSurfaceProvider(vista.surfaceProvider)
                 val q = if (calidad == "720p") Quality.HD else Quality.FHD
-                val recorder = Recorder.Builder()
+                val rb = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(q, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
-                    .build()
+                bitsPorPeso[peso]?.let { rb.setTargetVideoEncodingBitRate(it) }
+                val recorder = rb.build()
                 val sel = if (lente == "delantera") CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 if (!proveedor.hasCamera(sel)) {
                     ultimoError = "este celular no tiene cámara $lente"
@@ -289,24 +299,29 @@ class CamaraActivity : ComponentActivity() {
 
     /** Cambia la cámara, los cuadros por segundo, la calidad o la posición (desde el botón o desde el PC con
      *  /camara/config). No se puede mientras graba. Devuelve null si quedó, o el motivo. Hilo principal. */
-    fun configurar(lente: String? = null, fps: Int? = null, calidad: String? = null, posicion: String? = null): String? {
+    fun configurar(lente: String? = null, fps: Int? = null, calidad: String? = null, posicion: String? = null,
+                   pesoPedido: String? = null): String? {
+        val peso = if (pesoPedido == "minimo") "mínimo" else pesoPedido
         if (grabando || cerrando) return "está grabando; detén primero"
         if (lente != null && lente !in lentes) return "cámara desconocida: $lente (trasera o delantera)"
         if (fps != null && fps !in fpsOpciones) return "cuadros por segundo: 60 o 30"
         if (calidad != null && calidad !in calidades) return "calidad: 1080p o 720p"
         if (posicion != null && posicion !in posiciones) return "posición: frontal, lateral u otra"
+        if (peso != null && peso !in pesos) return "tamaño del video: normal, liviano o mínimo"
         val ed = prefs.edit()
         lente?.let { ed.putString("lente", it) }
         fps?.let { ed.putInt("fps", it) }
         calidad?.let { ed.putString("calidad", it) }
         posicion?.let { ed.putString("posicion", it) }
+        peso?.let { ed.putString("peso", it) }
         ed.apply()
         // que los selectores muestren lo mismo (no vuelven a abrir la cámara porque el valor ya coincide)
         selectores[0].setSelection(posiciones.indexOf(this.posicion), false)
         selectores[1].setSelection(fpsOpciones.indexOf(this.fps).coerceAtLeast(0), false)
         selectores[2].setSelection(calidades.indexOf(this.calidad).coerceAtLeast(0), false)
         selectores[3].setSelection(lentes.indexOf(this.lente).coerceAtLeast(0), false)
-        if (lente != null || fps != null || calidad != null) abrirCamara()
+        selectores[5].setSelection(pesos.indexOf(this.peso).coerceAtLeast(0), false)
+        if (lente != null || fps != null || calidad != null || peso != null) abrirCamara()
         actualizarTexto()
         return null
     }
@@ -366,6 +381,7 @@ class CamaraActivity : ComponentActivity() {
         val j = JSONObject()
         j.put("sesion", s); j.put("archivo", archivo.name); j.put("equipo", nombreEquipo)
         j.put("posicion", posicion); j.put("camara", lente); j.put("orientacion", orientacion)
+        j.put("peso", peso); bitsPorPeso[peso]?.let { j.put("bits_por_segundo_pedidos", it) }
         j.put("fps_pedido", if (fpsUsado > 0) fpsUsado else fps); j.put("calidad_pedida", calidad)
         j.put("inicio_ms", inicio ?: JSONObject.NULL); j.put("fin_ms", fin)
         j.put("nota_inicio", "inicio_ms es la hora del celular (ms desde 1970) al llegar el evento de inicio de " +
@@ -398,6 +414,10 @@ class CamaraActivity : ComponentActivity() {
 
     private fun libreMb() = Global.carpetaVideos(this).usableSpace / (1024 * 1024)
 
+    /** Tamaño aproximado por minuto, para mostrarlo en pantalla. */
+    private fun mbPorMinuto(): String = bitsPorPeso[peso]?.let { "~${it * 60 / 8 / 1_000_000} MB por minuto" }
+        ?: if (calidad == "720p") "~50 MB por minuto" else "~100 MB por minuto"
+
     private fun bateria(): Int = try {
         (getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
     } catch (_: Exception) { -1 }
@@ -407,7 +427,7 @@ class CamaraActivity : ComponentActivity() {
         put("lista", lista); put("grabando", grabando); put("cerrando", cerrando); put("sesion", sesion)
         put("segundos", if (grabando) (System.currentTimeMillis() - inicioLocal) / 1000.0 else 0.0)
         put("fps_pedido", fps); put("fps_usado", if (fpsUsado > 0) fpsUsado else fps)
-        put("resolucion", calidad); put("camara", lente); put("orientacion", orientacion)
+        put("resolucion", calidad); put("camara", lente); put("orientacion", orientacion); put("peso", peso)
         put("libre_mb", libreMb()); put("bateria", bateria()); put("version", "1.3")
         ultimoError?.let { put("error", it) }
         if (avisoFps.isNotEmpty()) put("aviso", avisoFps)
