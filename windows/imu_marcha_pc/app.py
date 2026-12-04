@@ -4,6 +4,7 @@ import os
 import sys
 import time
 import traceback
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -102,6 +103,10 @@ class PestanaRegistro(QtWidgets.QWidget):
             cab.setSectionResizeMode(col, modo)
         self.tabla.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.tabla.verticalHeader().setVisible(False)
+        self.tabla.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.tabla.customContextMenuRequested.connect(self.menu_equipo)
+        self.tabla.setToolTip("Clic derecho sobre una cámara para cambiar entre la trasera y la delantera, "
+                              "los cuadros por segundo o la calidad")
         v.addWidget(self.tabla)
         fila = QtWidgets.QHBoxLayout()
         self.btn_sim = QtWidgets.QPushButton(E.icono("onda"), " Iniciar simulador (prueba sin equipo)")
@@ -292,8 +297,11 @@ class PestanaRegistro(QtWidgets.QWidget):
             bat = eq.estado.get("bateria", -1) if eq.estado else -1
             if eq.es_camara:
                 pos = (eq.faro or {}).get("posicion") or ""
+                lente = (eq.estado or {}).get("camara")
                 est = ("● GRABANDO VIDEO" if eq.grabando else
-                       ("cámara lista" if eq.disponible() else "cámara sin respuesta")) + (f" · {pos}" if pos else "")
+                       ("cámara lista" if eq.disponible() else "cámara sin respuesta")) + (f" · {pos}" if pos else "") + \
+                    (f" · {lente} {(eq.estado or {}).get('fps_usado') or (eq.estado or {}).get('fps_pedido') or ''} cps"
+                     if lente else "")
             elif eq.grabando:
                 est = f"● GRABANDO ({eq.rec_recibidos} paq.)"
             elif eq.en_espera():
@@ -657,6 +665,45 @@ class PestanaRegistro(QtWidgets.QWidget):
             if not meta.get("recuperada"):
                 self.sp_rep.setValue(self.sp_rep.value() + 1)
         self.actualizar_nombre()
+
+    def menu_equipo(self, punto):
+        """Clic derecho sobre una cámara: cambiar de cámara, cuadros por segundo o calidad desde el PC."""
+        fila = self.tabla.rowAt(punto.y())
+        lista = self.rx.lista()
+        if not 0 <= fila < len(lista) or not lista[fila].es_camara:
+            return
+        eq = lista[fila]
+        est = eq.estado or {}
+        menu = QtWidgets.QMenu(self)
+        opciones = [("Usar la cámara delantera", "lente=delantera", est.get("camara") == "delantera"),
+                    ("Usar la cámara trasera", "lente=trasera", est.get("camara") == "trasera"), None,
+                    ("60 cuadros por segundo", "fps=60", est.get("fps_pedido") == 60),
+                    ("30 cuadros por segundo", "fps=30", est.get("fps_pedido") == 30), None,
+                    ("1080p", "calidad=1080p", est.get("resolucion") == "1080p"),
+                    ("720p", "calidad=720p", est.get("resolucion") == "720p")]
+        for o in opciones:
+            if o is None:
+                menu.addSeparator()
+                continue
+            a = menu.addAction(o[0]); a.setCheckable(True); a.setChecked(bool(o[2])); a.setData(o[1])
+            a.setEnabled(not eq.grabando)
+        elegida = menu.exec(self.tabla.viewport().mapToGlobal(punto))
+        if not elegida:
+            return
+        try:
+            r = pedir(eq.ip, "/camara/config?" + elegida.data(), timeout=5)
+            eq.estado = r
+            self.escribir(f"{eq.nombre}: cámara {r.get('camara')}, {r.get('fps_usado') or r.get('fps_pedido')} cuadros/s, "
+                          f"{r.get('resolucion')}" + (f" · ⚠ {r['aviso']}" if r.get("aviso") else ""))
+        except urllib.error.HTTPError as e:
+            try:
+                motivo = json.loads(e.read().decode("utf-8")).get("error", str(e))
+            except Exception:  # noqa: BLE001
+                motivo = str(e)
+            self.escribir(f"{eq.nombre}: no se pudo cambiar ({motivo}).")
+        except Exception as e:  # noqa: BLE001
+            self.escribir(f"{eq.nombre}: no se pudo cambiar ({e}). Si la app del celular es anterior a la v22, "
+                          "cámbialo en la pantalla Cámara del celular.")
 
     def mostrar_veredicto(self, meta):
         """Franja verde si todo quedó bien guardado (y la memoria de los equipos liberada); ámbar si hay que revisar."""

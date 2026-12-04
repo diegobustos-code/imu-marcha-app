@@ -36,9 +36,12 @@ esté abierta. Aparece en la tabla de la app de Windows como «Cámara frontal»
 Si el video no se puede descargar al detener (el celular se fue de la red), queda pendiente y se baja solo
 cuando la pantalla Cámara vuelve a estar abierta en la red. **Descartar** también borra el video del celular.
 
-Opciones en la pantalla: posición (frontal, lateral u otra), 60 o 30 cuadros por segundo, 1080p o 720p,
-cámara trasera o delantera, y orientación vertical u horizontal. Avisa si la cámara no informa los cuadros por
-segundo pedidos. La sincronización fina sigue haciéndose con los saltos: la hora del inicio sirve para ubicar
+Opciones en la pantalla, cada una con su nombre: posición (frontal, lateral u otra), cámara (trasera o
+delantera), orientación (vertical u horizontal), cuadros por segundo (60 o 30) y calidad (1080p o 720p). El botón
+**⟲ Usar la delantera / Usar la trasera**, junto a «Grabar a mano», cambia de cámara con un toque. También se
+cambia desde el PC: en la app de Windows, **clic derecho sobre la fila de la cámara** (cámara, cuadros por segundo
+y calidad; no mientras graba). La cámara delantera de muchos celulares no admite 60 cuadros por segundo: en ese
+caso graba a 30, lo avisa en la pantalla y en la tabla del PC, y el `.json` del video lo registra. La sincronización fina sigue haciéndose con los saltos: la hora del inicio sirve para ubicar
 el video, pero el reloj del celular y el de la IMU no coinciden al milisegundo.
 
 **Red:** un video de 1 minuto a 1080p pesa del orden de 100 MB. La red que crea la propia IMU (IMU-Marcha) es
@@ -146,6 +149,7 @@ cambia con estos desvíos pequeños.
 | `/emisor/iniciar`, `/emisor/detener` | Solo el celular: enciende o apaga el envío de datos desde el PC |
 | `/camara/estado`, `/camara/hora` | Solo la pantalla Cámara: estado (lista, grabando, cerrando, memoria, batería) y hora del celular en ms |
 | `/camara/inicio?sesion=X`, `/camara/fin` | Empieza y termina el video `X.mp4` |
+| `/camara/config?lente=delantera&fps=30&calidad=720p` | Cambia la cámara, los cuadros por segundo o la calidad (cualquiera de las tres; no mientras graba) |
 | `/camara/archivos`, `/camara/archivo?n=X.mp4`, `/camara/borrar?n=X.mp4` | Lista, descarga y borra los videos y sus `.json` |
 
 ### Celular en modo remoto

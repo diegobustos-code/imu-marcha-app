@@ -63,6 +63,7 @@ class CamaraActivity : ComponentActivity() {
     private lateinit var txtEstado: TextView
     private lateinit var btnGrabar: Button
     private lateinit var selectores: List<Spinner>
+    private lateinit var btnLente: Button
 
     private var camara: Camera? = null
     private var videoCapture: VideoCapture<Recorder>? = null
@@ -77,6 +78,7 @@ class CamaraActivity : ComponentActivity() {
     @Volatile private var inicioMs: Long? = null
     @Volatile private var inicioLocal = 0L
     @Volatile private var avisoFps = ""
+    @Volatile private var fpsUsado = 0
 
     // opciones (se recuerdan entre usos)
     private val posiciones = listOf("frontal", "lateral", "otra")
@@ -141,7 +143,6 @@ class CamaraActivity : ComponentActivity() {
         txtEstado = TextView(this).apply { setTextColor(Color.WHITE); textSize = 13f; setPadding(0, px(4), 0, px(6)) }
         panel.addView(txtEstado)
 
-        val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         selectores = listOf(
             selector(posiciones, posiciones.indexOf(posicion)) { prefs.edit().putString("posicion", posiciones[it]).apply() },
             selector(fpsOpciones.map { "$it cps" }, fpsOpciones.indexOf(fps).coerceAtLeast(0)) {
@@ -157,8 +158,18 @@ class CamaraActivity : ComponentActivity() {
                 if (orientaciones[it] != orientacion) { prefs.edit().putString("orientacion", orientaciones[it]).apply(); recreate() }
             },
         )
-        selectores.forEach { fila.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
-        panel.addView(fila)
+        // dos filas con su nombre encima, para que se vea qué es cada opción
+        val nombres = listOf("Posición", "Cuadros/s", "Calidad", "Cámara", "Orientación")
+        for (filaIdx in listOf(listOf(0, 3, 4), listOf(1, 2))) {
+            val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(4), 0, 0) }
+            for (i in filaIdx) {
+                val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(2), 0, px(2), 0) }
+                col.addView(TextView(this).apply { text = nombres[i]; setTextColor(Color.LTGRAY); textSize = 11f })
+                col.addView(selectores[i], LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                fila.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+            panel.addView(fila)
+        }
         raiz.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
 
         btnGrabar = Button(this).apply {
@@ -170,7 +181,14 @@ class CamaraActivity : ComponentActivity() {
                 }
             }
         }
-        raiz.addView(btnGrabar, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        btnLente = Button(this).apply {
+            isAllCaps = false; textSize = 15f
+            setOnClickListener { configurar(lente = if (lente == "trasera") "delantera" else "trasera")?.let { ultimoError = it; actualizarTexto() } }
+        }
+        val abajo = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        abajo.addView(btnLente, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = px(12) })
+        abajo.addView(btnGrabar, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        raiz.addView(abajo, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM)
             .apply { bottomMargin = px(28) })
         raiz.setOnApplyWindowInsetsListener { v, ins ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -216,6 +234,8 @@ class CamaraActivity : ComponentActivity() {
         txtEstado.setTextColor(if (grabando) Color.rgb(255, 120, 120) else Color.WHITE)
         btnGrabar.text = if (grabando) "Detener" else "Grabar a mano"
         btnGrabar.isEnabled = lista && !cerrando
+        btnLente.text = if (lente == "trasera") "⟲ Usar la delantera" else "⟲ Usar la trasera"
+        btnLente.isEnabled = !grabando && !cerrando
         selectores.forEach { it.isEnabled = !grabando && !cerrando }
     }
 
@@ -235,14 +255,28 @@ class CamaraActivity : ComponentActivity() {
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(q, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
                     .build()
-                val vc = VideoCapture.Builder(recorder).setTargetFrameRate(Range(fps, fps)).build()
                 val sel = if (lente == "delantera") CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                if (!proveedor.hasCamera(sel)) {
+                    ultimoError = "este celular no tiene cámara $lente"
+                    lista = false
+                    actualizarTexto()
+                    return@addListener
+                }
+                // la cámara delantera suele no admitir 60 cuadros por segundo: se usa lo más cercano que admita
+                val info = sel.filter(proveedor.availableCameraInfos).firstOrNull()
+                val rangos = info?.supportedFrameRateRanges ?: emptySet()
+                val usar = when {
+                    rangos.isEmpty() || rangos.any { it.lower <= fps && it.upper >= fps } -> fps
+                    rangos.any { it.lower <= 30 && it.upper >= 30 } -> 30
+                    else -> rangos.maxOf { it.upper }
+                }
+                val vc = VideoCapture.Builder(recorder).setTargetFrameRate(Range(usar, usar)).build()
                 camara = proveedor.bindToLifecycle(this, sel, preview, vc)
                 videoCapture = vc
-                val rangos = camara?.cameraInfo?.supportedFrameRateRanges ?: emptySet()
-                avisoFps = if (rangos.isNotEmpty() && rangos.none { it.lower <= fps && it.upper >= fps })
-                    "esta cámara no informa $fps cuadros por segundo (admite ${rangos.joinToString { "${it.lower}-${it.upper}" }}); " +
-                        "revisa los cuadros reales al terminar" else ""
+                fpsUsado = usar
+                avisoFps = if (usar != fps)
+                    "la cámara $lente no admite $fps cuadros por segundo; graba a $usar (admite " +
+                        "${rangos.joinToString { "${it.lower}-${it.upper}" }})" else ""
                 ultimoError = null
                 lista = true
             } catch (e: Exception) {
@@ -251,6 +285,30 @@ class CamaraActivity : ComponentActivity() {
             }
             actualizarTexto()
         }, mainExecutor)
+    }
+
+    /** Cambia la cámara, los cuadros por segundo, la calidad o la posición (desde el botón o desde el PC con
+     *  /camara/config). No se puede mientras graba. Devuelve null si quedó, o el motivo. Hilo principal. */
+    fun configurar(lente: String? = null, fps: Int? = null, calidad: String? = null, posicion: String? = null): String? {
+        if (grabando || cerrando) return "está grabando; detén primero"
+        if (lente != null && lente !in lentes) return "cámara desconocida: $lente (trasera o delantera)"
+        if (fps != null && fps !in fpsOpciones) return "cuadros por segundo: 60 o 30"
+        if (calidad != null && calidad !in calidades) return "calidad: 1080p o 720p"
+        if (posicion != null && posicion !in posiciones) return "posición: frontal, lateral u otra"
+        val ed = prefs.edit()
+        lente?.let { ed.putString("lente", it) }
+        fps?.let { ed.putInt("fps", it) }
+        calidad?.let { ed.putString("calidad", it) }
+        posicion?.let { ed.putString("posicion", it) }
+        ed.apply()
+        // que los selectores muestren lo mismo (no vuelven a abrir la cámara porque el valor ya coincide)
+        selectores[0].setSelection(posiciones.indexOf(this.posicion), false)
+        selectores[1].setSelection(fpsOpciones.indexOf(this.fps).coerceAtLeast(0), false)
+        selectores[2].setSelection(calidades.indexOf(this.calidad).coerceAtLeast(0), false)
+        selectores[3].setSelection(lentes.indexOf(this.lente).coerceAtLeast(0), false)
+        if (lente != null || fps != null || calidad != null) abrirCamara()
+        actualizarTexto()
+        return null
     }
 
     /** Empieza a grabar <sesion>.mp4. Devuelve null si partió, o el motivo si no. Hilo principal. */
@@ -308,7 +366,7 @@ class CamaraActivity : ComponentActivity() {
         val j = JSONObject()
         j.put("sesion", s); j.put("archivo", archivo.name); j.put("equipo", nombreEquipo)
         j.put("posicion", posicion); j.put("camara", lente); j.put("orientacion", orientacion)
-        j.put("fps_pedido", fps); j.put("calidad_pedida", calidad)
+        j.put("fps_pedido", if (fpsUsado > 0) fpsUsado else fps); j.put("calidad_pedida", calidad)
         j.put("inicio_ms", inicio ?: JSONObject.NULL); j.put("fin_ms", fin)
         j.put("nota_inicio", "inicio_ms es la hora del celular (ms desde 1970) al llegar el evento de inicio de " +
             "CameraX; difiere del primer cuadro en pocas decenas de ms. La sincronización fina se hace con los saltos.")
@@ -348,15 +406,16 @@ class CamaraActivity : ComponentActivity() {
         put("equipo", nombreEquipo); put("rol", "camara"); put("posicion", posicion)
         put("lista", lista); put("grabando", grabando); put("cerrando", cerrando); put("sesion", sesion)
         put("segundos", if (grabando) (System.currentTimeMillis() - inicioLocal) / 1000.0 else 0.0)
-        put("fps_pedido", fps); put("resolucion", calidad); put("camara", lente); put("orientacion", orientacion)
-        put("libre_mb", libreMb()); put("bateria", bateria()); put("version", "1.2")
+        put("fps_pedido", fps); put("fps_usado", if (fpsUsado > 0) fpsUsado else fps)
+        put("resolucion", calidad); put("camara", lente); put("orientacion", orientacion)
+        put("libre_mb", libreMb()); put("bateria", bateria()); put("version", "1.3")
         ultimoError?.let { put("error", it) }
         if (avisoFps.isNotEmpty()) put("aviso", avisoFps)
     }.toString()
 
     fun faroJson(): String = JSONObject().apply {
         put("equipo", nombreEquipo); put("rol", "camara"); put("modo", "camara"); put("posicion", posicion)
-        put("control", Control.PUERTO); put("grabando", grabando); put("lista", lista); put("version", "1.2")
+        put("control", Control.PUERTO); put("grabando", grabando); put("lista", lista); put("version", "1.3")
     }.toString()
 
     companion object {

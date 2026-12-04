@@ -250,6 +250,8 @@ class SimuladorCamara:
         self.grabando = False
         self.sesion = ""
         self.inicio_ms = None
+        self.lente = "trasera"
+        self.fps = 60
         self.lock = threading.Lock()
         self.servidor = None
         self.sin_red_hasta = 0.0
@@ -260,7 +262,8 @@ class SimuladorCamara:
     def estado(self):
         return {"equipo": self.nombre, "rol": "camara", "lista": True, "grabando": self.grabando,
                 "cerrando": False, "sesion": self.sesion, "libre_mb": 20000, "bateria": 80,
-                "fps_pedido": 60, "resolucion": "1920x1080"}
+                "fps_pedido": self.fps, "fps_usado": 30 if self.lente == "delantera" else self.fps,
+                "resolucion": "1080p", "camara": self.lente}
 
     def iniciar_grabacion(self, sesion):
         with self.lock:
@@ -328,6 +331,13 @@ class SimuladorCamara:
                 elif u.path == "/camara/inicio":
                     sim.iniciar_grabacion(q.get("sesion", ""))
                     self.enviar(200, sim.estado())
+                elif u.path == "/camara/config":        # como la app: no se cambia mientras graba
+                    if sim.grabando:
+                        self.enviar(409, {"error": "está grabando; detén primero"})
+                    else:
+                        sim.lente = q.get("lente", sim.lente)
+                        sim.fps = int(q.get("fps", sim.fps))
+                        self.enviar(200, sim.estado())
                 elif u.path == "/camara/fin":
                     sim.detener_grabacion()
                     self.enviar(200, sim.estado())

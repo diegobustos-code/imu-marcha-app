@@ -108,3 +108,23 @@ def test_modo_prueba_no_entra_al_estudio(tmp_path):
     assert not (tmp_path / "d" / "P01").exists()
     # con «liberar» apagado el respaldo queda en el equipo
     assert not meta["equipos"][0].get("liberado_en_equipo") and list((tmp_path / "imu").glob("P01_normal_1*.bin"))
+
+
+def test_cambiar_a_la_camara_delantera_desde_el_pc(tmp_path):
+    cam = SimuladorCamara(carpeta=tmp_path / "cam").iniciar()
+    rx = Receptor(); rx.start()
+    try:
+        assert esperar(lambda: any(e.es_camara for e in rx.lista()))
+        ip = next(e for e in rx.lista() if e.es_camara).ip
+        r = RG.pedir(ip, "/camara/config?lente=delantera", timeout=3)
+        assert r["camara"] == "delantera" and r["fps_usado"] == 30
+        cam.grabando = True
+        try:
+            RG.pedir(ip, "/camara/config?lente=trasera", timeout=3)
+            assert False, "no debe cambiar mientras graba"
+        except Exception as e:  # noqa: BLE001
+            assert "409" in str(e)
+    finally:
+        cam.grabando = False
+        rx.activo = False
+        cam.detener()
