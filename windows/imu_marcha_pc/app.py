@@ -73,6 +73,8 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.rx = receptor
         self.registro = None
         self.deteniendo = False
+        self.botones = {}             # último contador de botón visto por equipo
+        self.ult_boton = 0.0
         self.inicio = 0.0
         self.simulador = None
         self.trabajo = None
@@ -130,6 +132,13 @@ class PestanaRegistro(QtWidgets.QWidget):
                                      "de datos sin que haya que tocar el teléfono.")
         self.chk_encender.toggled.connect(lambda v: setattr(self.rx, "encender_solos", v))
         v.addWidget(self.chk_encender)
+        self.chk_boton = QtWidgets.QCheckBox("Iniciar y detener con el botón de la IMU (mantener apretado 1 s)")
+        self.chk_boton.setChecked(cfg.value("boton", "true") in (True, "true"))
+        self.chk_boton.setToolTip("Con firmware 2.2: mantener apretado 1 s el botón grande de la IMU inicia o detiene el "
+                                  "registro completo (IMU y cámaras) con los datos de la sesión de esta pantalla. Si un "
+                                  "equipo no está listo, no inicia y la IMU lo muestra en naranja.")
+        self.chk_boton.toggled.connect(lambda v: configuracion().setValue("boton", "true" if v else "false"))
+        v.addWidget(self.chk_boton)
         self.lbl_sinc = QtWidgets.QLabel("Esperando equipos… Conecta el PC a la red IMU-Marcha o inicia el simulador.")
         self.lbl_sinc.setWordWrap(True)
         v.addWidget(self.lbl_sinc)
@@ -179,7 +188,7 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.btn.setObjectName("principal")
         self.btn.setIconSize(QtCore.QSize(22, 22))
         self.btn.setMinimumHeight(54)
-        self.btn.clicked.connect(self.alternar)
+        self.btn.clicked.connect(lambda: self.alternar())
         fila_b = QtWidgets.QHBoxLayout()
         fila_b.addWidget(self.btn, 1)
         self.btn_descartar = QtWidgets.QPushButton(E.icono("detener", E.ROJO), " Descartar")
@@ -394,6 +403,7 @@ class PestanaRegistro(QtWidgets.QWidget):
                     fd = A.espectro(vg, P.FS)[0]
                     self.l_fd.setValue(fd); self.l_fd.show()
                     self.lbl_fd.setText(f"Frecuencia dominante: {fd:.2f} Hz ({fd * 60:.0f} pasos/min)")
+        self.revisar_botones(lista)
         if self.registro and self.deteniendo:
             self.lbl_alerta.hide()          # al detener, los equipos dejan de grabar a propósito: no es una alerta
         elif self.registro:
@@ -524,18 +534,26 @@ class PestanaRegistro(QtWidgets.QWidget):
         except Exception:
             pass
 
-    def alternar(self):
+    def alternar(self, desde_boton=None):
+        """Inicia o detiene el registro. desde_boton: la IMU cuyo botón lo pidió; en ese caso no se abre ninguna
+        ventana (nadie está frente al PC): si algo no está listo no inicia, y si la sesión ya existe sube la
+        repetición hasta una libre."""
         if self.registro is None:
             eqs = self.equipos_elegidos()
             if not eqs:
-                QtWidgets.QMessageBox.warning(self, "Sin equipos", "No hay equipos enviando datos. Revisa que el PC "
-                                              "esté conectado a la red IMU-Marcha (o inicia el simulador).")
+                if desde_boton is None:
+                    QtWidgets.QMessageBox.warning(self, "Sin equipos", "No hay equipos enviando datos. Revisa que el PC "
+                                                  "esté conectado a la red IMU-Marcha (o inicia el simulador).")
                 return
             problemas = []
             for eq in eqs:
                 listo, motivos = eq.listo()
                 if not listo:
                     problemas.append(f"• {eq.nombre}: " + "; ".join(motivos))
+            if problemas and desde_boton is not None:
+                self.escribir("Botón de la IMU: no se inició porque hay equipos que no están listos:\n" + "\n".join(problemas))
+                RG.avisar_equipo(desde_boton.ip, "PC: equipos no listos", ok=False)
+                return
             if problemas:
                 r = QtWidgets.QMessageBox.question(
                     self, "Hay equipos que no están listos",
@@ -544,7 +562,15 @@ class PestanaRegistro(QtWidgets.QWidget):
                     return
             s = nombre_sesion(self.ed_part.text(), self.cb_cond.currentText(), self.sp_rep.value())
             destino = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s, self.tipo())
+            if desde_boton is not None:
+                while destino.exists() and any(destino.iterdir()) and self.sp_rep.value() < self.sp_rep.maximum():
+                    self.sp_rep.setValue(self.sp_rep.value() + 1)
+                    s = nombre_sesion(self.ed_part.text(), self.cb_cond.currentText(), self.sp_rep.value())
+                    destino = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s, self.tipo())
             if destino.exists() and any(destino.iterdir()):
+                if desde_boton is not None:
+                    RG.avisar_equipo(desde_boton.ip, "PC: sesion ya existe", ok=False)
+                    return
                 r = QtWidgets.QMessageBox.question(self, "La sesión ya existe",
                                                    f"{destino}\nya tiene archivos. ¿Sobrescribir?")
                 if r != QtWidgets.QMessageBox.Yes:
@@ -558,7 +584,11 @@ class PestanaRegistro(QtWidgets.QWidget):
                                          liberar=self.chk_liberar.isChecked())
                 self.registro.iniciar()
             except Exception as e:
-                QtWidgets.QMessageBox.critical(self, "No se pudo iniciar", str(e))
+                if desde_boton is None:
+                    QtWidgets.QMessageBox.critical(self, "No se pudo iniciar", str(e))
+                else:
+                    self.escribir(f"Botón de la IMU: no se pudo iniciar ({e}).")
+                    RG.avisar_equipo(desde_boton.ip, "PC: no se pudo iniciar", ok=False)
                 self.registro = None
                 return
             self.inicio = time.time()
@@ -671,6 +701,30 @@ class PestanaRegistro(QtWidgets.QWidget):
             if not meta.get("recuperada"):
                 self.sp_rep.setValue(self.sp_rep.value() + 1)
         self.actualizar_nombre()
+
+    def revisar_botones(self, lista):
+        """Mantener apretado el botón de una IMU (firmware 2.2) sube un contador que llega en su aviso de cada
+        segundo. Si sube, se inicia o se detiene el registro. Se ignora mientras el PC guarda una sesión, y dos
+        pedidos seguidos con menos de 3 s de diferencia cuentan como uno."""
+        for eq in lista:
+            n = (eq.faro or {}).get("boton")
+            if n is None:
+                continue
+            previo = self.botones.get(eq.ip)
+            self.botones[eq.ip] = n
+            if previo is None or n <= previo:          # primera vez que se ve, o la IMU se reinició
+                continue
+            if not self.chk_boton.isChecked() or self.deteniendo or not self.btn.isEnabled():
+                continue
+            if time.time() - self.ult_boton < 3:
+                continue
+            self.ult_boton = time.time()
+            if self.registro is None:
+                self.escribir(f"Botón de {eq.nombre}: iniciar registro.")
+                self.alternar(desde_boton=eq)
+            else:
+                self.escribir(f"Botón de {eq.nombre}: detener registro.")
+                self.alternar()
 
     def menu_equipo(self, punto):
         """Clic derecho sobre una cámara: cambiar de cámara, cuadros por segundo o calidad desde el PC."""

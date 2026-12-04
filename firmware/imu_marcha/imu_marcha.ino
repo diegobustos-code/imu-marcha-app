@@ -27,6 +27,10 @@
 //   8. Versión 2.1: pantalla con más información (PC conectado, señal, batería y carga, temperatura,
 //      respaldos guardados) y aviso del PC (/aviso) cuando la sesión quedó guardada y verificada en el PC
 //      y el respaldo se borró de la memoria.
+//   9. Botón grande: un toque solo enciende la pantalla. Mantenerlo apretado 1 s inicia o detiene:
+//      - con un PC conectado, le pide al PC que inicie o detenga el registro completo (IMU, cámaras
+//        y datos), con los datos de la sesión que estén en la app; el PC lo confirma en pantalla;
+//      - sin PC, graba o detiene un respaldo local (boton_<segundos>.bin), como antes.
 //
 // Arduino IDE: paquete "esp32" de Espressif; para los Stick, además la biblioteca M5Unified.
 // Esquema de particiones: elegir uno con espacio para archivos (por ejemplo "8M with spiffs").
@@ -53,7 +57,7 @@ const char*    CLAVE_EXISTENTE = "";
 const uint16_t PUERTO_DATOS  = 5005;
 const uint16_t PUERTO_CONTROL = 8080;
 const int      POR_PAQUETE   = 10;
-const char*    VERSION       = "2.1";
+const char*    VERSION       = "2.2";
 const uint32_t CPU_MHZ       = 80;               // 80 MHz basta para 100 Hz + WiFi y gasta menos que 240
 const uint8_t  BRILLO        = 60;               // 0 a 255
 const uint32_t PANTALLA_MS   = 20000;            // la pantalla se apaga sola después de esto
@@ -89,6 +93,7 @@ int      nArchivos = 0;               // respaldos .bin guardados en la memoria
 String   aviso = "";                  // último aviso del PC (por ejemplo, sesión guardada y verificada)
 bool     avisoOk = true;
 uint32_t avisoHora = 0;
+uint32_t botonPedidos = 0;            // veces que se pidió al PC iniciar o detener con el botón
 volatile uint32_t descartados = 0;    // paquetes que no cupieron en la cola
 String   sesion = "";
 File     archivo;
@@ -249,6 +254,7 @@ String estadoJson() {
   j += "\"bateria\":" + String(bateria) + ",";
   j += "\"libre_kb\":" + String(libre / 1024) + ",";
   j += "\"archivos\":" + String(nArchivos) + ",";
+  j += "\"boton\":" + String(botonPedidos) + ",";
   j += "\"cargando\":" + String(cargando ? "true" : "false") + ",";
   j += "\"temp_c\":" + (isnan(temperatura) ? String("null") : String(temperatura, 1)) + ",";
   j += "\"modo_red\":\"" + String(WiFi.getMode() == WIFI_STA ? "router" : "directo") + "\",";
@@ -471,7 +477,8 @@ void ajustarReposoWifi() {
 void enviarFaro() {
   String j = "IMUM{\"equipo\":\"" + nombreEquipo + "\",\"rol\":\"imu\",\"modo\":\"emitiendo\",\"control\":" +
              String(PUERTO_CONTROL) + ",\"grabando\":" + String(grabando ? "true" : "false") +
-             ",\"suscripcion\":true,\"version\":\"" + String(VERSION) + "\"}";
+             ",\"suscripcion\":true,\"boton\":" + String(botonPedidos) +
+             ",\"version\":\"" + String(VERSION) + "\"}";
   udp.beginPacket(difusion, PUERTO_DATOS);
   udp.write((const uint8_t*)j.c_str(), j.length());
   udp.endPacket();
@@ -560,7 +567,7 @@ void mostrarPantalla() {
     y += 10;
   }
   // aviso del PC (se muestra hasta la próxima grabación)
-  if (aviso.length() > 0 && !grabando) {
+  if (aviso.length() > 0 && (!grabando || millis() - avisoHora < 10000)) {
     int h = 14;
     uint16_t c = avisoOk ? 0x0320 : TFT_ORANGE;
     d.fillRect(0, d.height() - h, W, h, c);
@@ -582,6 +589,7 @@ void setup() {
   M5.Display.setBrightness(BRILLO);
   M5.update();
   forzarDirecto = M5.BtnA.isPressed();   // botón apretado al encender: modo directo en este encendido
+  M5.BtnA.setHoldThresh(1000);           // 1 s apretado = iniciar o detener
   nombreEquipo = (M5.getBoard() == m5::board_t::board_M5StickCPlus2) ? "M5StickC Plus2" : "M5StickS3";
   if (!M5.Imu.isEnabled()) {
     M5.Display.println("IMU ERROR");
@@ -640,9 +648,18 @@ void loop() {
 
 #ifdef EQUIPO_M5STICK
   M5.update();
-  if (M5.BtnA.wasPressed()) {
-    if (!pantallaEncendida) despertarPantalla();          // con la pantalla apagada, solo la enciende
-    else {                                                // respaldo manual con el botón
+  if (M5.BtnA.wasClicked()) despertarPantalla();          // un toque: solo enciende la pantalla
+  if (M5.BtnA.wasHold()) {                                // 1 s apretado: iniciar o detener
+    despertarPantalla();
+    if (nSuscriptores() > 0) {
+      // le pide al PC que inicie o detenga el registro completo; el aviso se repite en cada faro
+      botonPedidos++;
+      aviso = grabando ? "Pidiendo al PC detener..." : "Pidiendo al PC iniciar...";
+      avisoOk = true;
+      avisoHora = millis();
+      enviarFaro();
+      ultimoFaro = millis();
+    } else {                                              // sin PC: respaldo local, como antes
       if (grabando) detenerGrabacion();
       else iniciarGrabacion("boton_" + String(millis() / 1000));
     }

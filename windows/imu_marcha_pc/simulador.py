@@ -33,6 +33,7 @@ class SimuladorEquipo:
         self.grabando = False
         self.sesion = ""
         self.aviso = None              # último /aviso del PC (texto, ok)
+        self.boton = 0                 # veces que se mantuvo apretado el botón con un PC conectado
         self.archivo = None
         self.bytes = 0
         self.secuencia = 0
@@ -78,8 +79,10 @@ class SimuladorEquipo:
                     self.archivo.write(datos)
                     self.archivo.flush()
                     self.bytes += len(datos)
-            if self.remoto and k % P.FS == 0 and time.time() >= self.sin_red_hasta:
-                aviso = {"equipo": "Simulador", "modo": "emitiendo" if self.emitiendo else "espera", "control": 8080}
+            if k % P.FS == 0 and time.time() >= self.sin_red_hasta and (self.remoto or self.boton):
+                # como el firmware 2.2: aviso cada segundo con el contador del botón
+                aviso = {"equipo": "Simulador", "modo": "emitiendo" if self.emitiendo else "espera", "control": 8080,
+                         "rol": "imu", "boton": self.boton}
                 try:
                     s.sendto(b"IMUM" + json.dumps(aviso).encode(), (self.destino, P.PUERTO_DATOS))
                 except OSError:
@@ -126,6 +129,10 @@ class SimuladorEquipo:
                 self.archivo.close()
 
     # ---------------------------------------------------------------- fallas simuladas
+    def apretar_boton(self):
+        """Como mantener apretado 1 s el botón de la IMU con un PC conectado: pide iniciar o detener."""
+        self.boton += 1
+
     def cortar_red(self, segundos):
         """Ni datos ni control durante unos segundos (el equipo sigue grabando su respaldo)."""
         self.sin_red_hasta = time.time() + segundos

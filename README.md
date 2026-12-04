@@ -85,7 +85,7 @@ firmware (`BRILLO`, `PANTALLA_MS`, `CPU_MHZ`).
 Por eso conviene no grabar con el equipo enchufado. El firmware 2.1 muestra la temperatura del chip en la
 pantalla y la app de Windows la indica en la tabla si pasa de 50 °C.
 
-## Pantalla de la IMU (firmware 2.1)
+## Pantalla de la IMU (firmware 2.1 y 2.2)
 
 Barra de color arriba (verde LISTO, rojo GRABANDO, naranja memoria llena) con la batería y un `+` si está
 cargando. Mientras graba: nombre de la sesión, tiempo en grande y kB guardados. Siempre: si hay un PC
@@ -93,6 +93,20 @@ conectado, la red y su señal, la IP, cuántos respaldos hay en la memoria (en a
 y los minutos libres, y la temperatura. Al terminar una sesión, el PC deja un aviso abajo: verde
 `OK P01_tug_1 (borrado)` si todo quedó completo en el PC y el respaldo se borró, o naranja `REVISAR …` si hay que
 mirar la app.
+
+## Iniciar y detener con el botón de la IMU (firmware 2.2)
+
+Un toque al botón grande solo enciende la pantalla. **Mantenerlo apretado 1 s** inicia o detiene:
+
+- **Con la app de Windows conectada** (la pantalla dice «PC conectado»), le pide al PC que inicie o detenga el
+  registro completo: la IMU, las cámaras de los celulares y el guardado, con el participante, el tipo de registro,
+  la condición y la repetición que estén en la pantalla del PC. Es lo mismo que apretar «Iniciar registro» en el PC.
+  La IMU muestra «Pidiendo al PC…» y luego GRABANDO; al detener, el aviso verde o naranja de siempre.
+- **Sin PC**, graba o detiene un respaldo solo en la memoria de la IMU (`boton_<segundos>.bin`), como antes.
+
+Como nadie está frente al PC, la app no abre ventanas: si un equipo no está listo no inicia y la IMU muestra en
+naranja «PC: equipos no listos»; si la sesión ya existe, sube la repetición hasta una libre. Dos pedidos con menos
+de 3 s de diferencia cuentan como uno. Se desactiva con la casilla «Iniciar y detener con el botón de la IMU».
 
 ## Memoria de los equipos y aviso de «todo OK»
 
@@ -143,7 +157,7 @@ cambia con estos desvíos pequeños.
 
 | Ruta | Respuesta |
 |---|---|
-| `/estado` | JSON con equipo, batería, si está grabando, sesión, memoria libre y, desde el firmware 2.0, red (`modo_red`, `red`, `rssi`) y suscriptores; desde el 2.1, `archivos`, `cargando` y `temp_c` |
+| `/estado` | JSON con equipo, batería, si está grabando, sesión, memoria libre y, desde el firmware 2.0, red (`modo_red`, `red`, `rssi`) y suscriptores; desde el 2.1, `archivos`, `cargando` y `temp_c`; desde el 2.2, `boton` (veces que se pidió iniciar o detener con el botón) |
 | `/suscribir`, `/desuscribir` | Firmware 2.0: los datos van directo a quien lo pide (vence a los 15 s si no se renueva) |
 | `/red?ssid=X&clave=Y`, `/red?ssid=` | Firmware 2.0: guarda el router y reinicia en modo router, o lo olvida y reinicia en modo directo |
 | `/inicio?sesion=P01_normal_1` | Empieza a guardar el respaldo `P01_normal_1.bin` |
