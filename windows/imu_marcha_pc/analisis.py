@@ -14,7 +14,7 @@ CORTE_VIDEO_HZ = 6
 VISIBILIDAD_MIN = 0.5
 MAX_PERDIDOS = 0.10
 MIN_DURACION_S = 6
-UMBRAL_RIESGO_HZ = 1.93
+UMBRAL_RIESGO_HZ = 1.94                 # Etapa 1, análisis con fl017 corregido (03-12-2026)
 
 # Criterios fijados en el plan de la Etapa 2 (sección 4), antes de medir
 CRITERIOS = {"sesgo_max_hz": 0.05, "loa_max_hz": 0.10, "icc_min_global": 0.90, "icc_min_normal": 0.75}
@@ -297,3 +297,35 @@ def evaluar_criterios(tabla):
         "cumple_icc_global": bool(np.isfinite(icc) and icc >= c["icc_min_global"]),
         "cumple_icc_normal": bool(np.isfinite(icc_n) and icc_n >= c["icc_min_normal"]),
     }
+
+
+# ------------------------------------------------------------------ revisión del sensor quieto
+def revisar_sensor_quieto(v):
+    """Con la IMU quieta (columnas ax, ay, az en g y gx, gy, gz en °/s): revisa que el acelerómetro mida
+    1 g y que el giroscopio no tenga un desvío grande. No corrige nada: la frecuencia dominante no depende
+    de estos desvíos (es la posición del pico en el espectro), así que no hace falta calibrar para el estudio.
+    Devuelve un dict con 'ok', 'resumen' y 'texto'."""
+    v = np.asarray(v, dtype=float)
+    acc, gir = v[:, :3], v[:, 3:6]
+    mod = np.linalg.norm(acc, axis=1)
+    g_media, g_sd = float(np.mean(mod)), float(np.std(mod))
+    sesgo = np.mean(gir, axis=0)
+    ruido = np.std(gir, axis=0)
+    quieta = g_sd < 0.02 and float(np.max(ruido)) < 2.0
+    problemas = []
+    if not quieta:
+        problemas.append("la IMU se movió durante la revisión: déjala quieta sobre la mesa y repite")
+    if not 0.95 <= g_media <= 1.05:
+        problemas.append(f"el acelerómetro mide {g_media:.3f} g en reposo (debería ser cerca de 1)")
+    if float(np.max(np.abs(sesgo))) > 5:
+        problemas.append("el giroscopio tiene un desvío de más de 5 °/s en reposo")
+    ok = not problemas
+    resumen = (f"|a| = {g_media:.3f} ± {g_sd:.3f} g; desvío del giroscopio "
+               f"{sesgo[0]:+.1f} / {sesgo[1]:+.1f} / {sesgo[2]:+.1f} °/s; " + ("OK" if ok else "revisar"))
+    texto = ("✔ El sensor está bien.\n\n" if ok else "⚠ Hay algo que revisar:\n• " + "\n• ".join(problemas) + "\n\n") + \
+        f"Aceleración total en reposo: {g_media:.3f} g (variación {g_sd:.3f} g)\n" \
+        f"Desvío del giroscopio en reposo: x {sesgo[0]:+.2f}, y {sesgo[1]:+.2f}, z {sesgo[2]:+.2f} °/s\n\n" \
+        "Para el estudio no hace falta calibrar: la frecuencia dominante es la posición del pico del " \
+        "espectro y no cambia con estos pequeños desvíos."
+    return {"ok": ok, "quieta": quieta, "g_media": g_media, "g_sd": g_sd, "sesgo_giro": sesgo.tolist(),
+            "resumen": resumen, "texto": texto}

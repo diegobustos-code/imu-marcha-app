@@ -28,8 +28,9 @@ esté abierta. Aparece en la tabla de la app de Windows como «Cámara frontal»
 1. Al **iniciar el registro**, el PC mide la diferencia entre el reloj del celular y el suyo y ordena grabar.
    El video se llama igual que la sesión (`P01_normal_1.mp4`), así que no hay que etiquetar nada a mano.
 2. Al **detener**, el PC detiene la cámara junto con la IMU y descarga el video a la carpeta de la sesión como
-   `video_<cámara>.mp4`, con `video_<cámara>.json` (cuadros por segundo reales, cuadros, duración, resolución,
+   `<sesión>_video_<cámara>.mp4`, con su `.json` (cuadros por segundo reales, cuadros, duración, resolución,
    cámara usada y hora del celular al inicio). Si los cuadros reales quedan bajo el 90 % de lo pedido, lo avisa.
+   Cuando comprueba que la copia tiene el mismo tamaño que el original, borra el video del celular.
 3. En **Procesar**, al abrir la sesión el video se carga solo, con sus cuadros por segundo reales.
 
 Si el video no se puede descargar al detener (el celular se fue de la red), queda pendiente y se baja solo
@@ -71,6 +72,51 @@ procesador trabaja a 80 MHz en vez de 240, y en modo router el WiFi descansa ent
 (durante la grabación queda siempre despierto, para no perder datos). Los valores se cambian al inicio del
 firmware (`BRILLO`, `PANTALLA_MS`, `CPU_MHZ`).
 
+**Calor.** Lo que más calienta al Stick es la radio WiFi transmitiendo y la carga de la batería, no la pantalla.
+Por eso conviene no grabar con el equipo enchufado. El firmware 2.1 muestra la temperatura del chip en la
+pantalla y la app de Windows la indica en la tabla si pasa de 50 °C.
+
+## Pantalla de la IMU (firmware 2.1)
+
+Barra de color arriba (verde LISTO, rojo GRABANDO, naranja memoria llena) con la batería y un `+` si está
+cargando. Mientras graba: nombre de la sesión, tiempo en grande y kB guardados. Siempre: si hay un PC
+conectado, la red y su señal, la IP, cuántos respaldos hay en la memoria (en amarillo si quedaron sin bajar)
+y los minutos libres, y la temperatura. Al terminar una sesión, el PC deja un aviso abajo: verde
+`OK P01_tug_1 (borrado)` si todo quedó completo en el PC y el respaldo se borró, o naranja `REVISAR …` si hay que
+mirar la app.
+
+## Memoria de los equipos y aviso de «todo OK»
+
+Al detener, el PC baja el respaldo de cada IMU y el video de cada celular y comprueba que la copia tenga el
+mismo tamaño que el original, archivo por archivo. Recién ahí los borra del equipo (casilla «Borrar del equipo
+el respaldo y el video ya verificados en el PC», activada por defecto). Si algo falla, no se borra nada y queda
+pendiente. La app muestra una franja verde **Todo OK** (sesión completa, sin paquetes faltantes, videos bajados
+y memoria liberada) o una ámbar con lo que hay que revisar, y lo mismo queda en `sesion.json` (`todo_ok`,
+`problemas`). La copia `respaldo_<equipo>.bin` se conserva siempre en la carpeta de la sesión.
+
+**Recuperar respaldos…** muestra lo que quedó en la memoria de las IMU. Lo que no tiene sesión (por ejemplo,
+grabaciones hechas con el botón del equipo o pruebas de calibración) se baja a `_sin_sesion\<equipo>\` como
+`.bin` y `.csv`. **Liberar lo ya guardado en el PC** borra del equipo solo lo que ya tiene una copia completa.
+
+## Estudio o prueba
+
+En **Tipo de registro** se elige:
+
+| Tipo | Dónde se guarda | Resultados |
+|---|---|---|
+| Estudio: agregar datos al estudio | `<carpeta>\<participante>\<sesión>\` | Se suman a `resultados_etapa2.csv` y a la concordancia. |
+| Prueba de caminata (no entra al estudio) | `<carpeta>\_pruebas\<participante>\<sesión>\` | Van a `_pruebas\resultados_pruebas.csv`. |
+
+Las pruebas graban igual (IMU, cámaras, respaldo y verificación), así que sirven para ensayar la sesión,
+mostrar el equipo o revisar la cámara sin mezclar nada con los datos del estudio.
+
+## Revisar el sensor
+
+**Revisar sensor…** usa los últimos 10 s de la IMU seleccionada, quieta sobre la mesa: comprueba que el
+acelerómetro mida cerca de 1 g y que el giroscopio no tenga un desvío de más de 5 °/s. No corrige ni guarda
+nada. Para el estudio no hace falta calibrar: la frecuencia dominante es la posición del pico del espectro y no
+cambia con estos desvíos pequeños.
+
 ## Protección de los datos
 
 | Falla | Qué hace el sistema |
@@ -88,7 +134,7 @@ firmware (`BRILLO`, `PANTALLA_MS`, `CPU_MHZ`).
 
 | Ruta | Respuesta |
 |---|---|
-| `/estado` | JSON con equipo, batería, si está grabando, sesión, memoria libre y, desde el firmware 2.0, red (`modo_red`, `red`, `rssi`) y suscriptores |
+| `/estado` | JSON con equipo, batería, si está grabando, sesión, memoria libre y, desde el firmware 2.0, red (`modo_red`, `red`, `rssi`) y suscriptores; desde el 2.1, `archivos`, `cargando` y `temp_c` |
 | `/suscribir`, `/desuscribir` | Firmware 2.0: los datos van directo a quien lo pide (vence a los 15 s si no se renueva) |
 | `/red?ssid=X&clave=Y`, `/red?ssid=` | Firmware 2.0: guarda el router y reinicia en modo router, o lo olvida y reinicia en modo directo |
 | `/inicio?sesion=P01_normal_1` | Empieza a guardar el respaldo `P01_normal_1.bin` |
@@ -96,6 +142,7 @@ firmware (`BRILLO`, `PANTALLA_MS`, `CPU_MHZ`).
 | `/archivos` | Lista de respaldos |
 | `/archivo?n=P01_normal_1.bin` | Descarga un respaldo (mismos paquetes de 164 bytes, uno tras otro) |
 | `/borrar?n=...` | Borra un respaldo |
+| `/aviso?txt=X&ok=1` | Firmware 2.1: muestra un aviso del PC en la pantalla (verde con `ok=1`, naranja con `ok=0`) |
 | `/emisor/iniciar`, `/emisor/detener` | Solo el celular: enciende o apaga el envío de datos desde el PC |
 | `/camara/estado`, `/camara/hora` | Solo la pantalla Cámara: estado (lista, grabando, cerrando, memoria, batería) y hora del celular en ms |
 | `/camara/inicio?sesion=X`, `/camara/fin` | Empieza y termina el video `X.mp4` |
@@ -120,9 +167,13 @@ sc.exe config WMPNetworkSvc start= disabled
 
 ## Datos en el PC
 
-`F:\Practica_I\Etapa2_datos\<participante>\<participante>_<condición>_<repetición>\` con `imu_<equipo>.csv`
-(columnas `t_s, ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps`), `video_<cámara>.mp4` y `video_<cámara>.json` si hubo
-cámaras, `respaldo_<equipo>.bin`, `paquetes_<equipo>.csv`
+La carpeta de datos se elige en la app (por defecto `F:\Practica_I\Etapa2_datos`). Cada sesión queda en
+`<carpeta>\<participante>\<sesión>\`, donde la sesión es `<participante>_<condición>_<repetición>`, y todos sus
+archivos empiezan con el nombre de la sesión, para que el video y los datos se emparejen solos:
+`<sesión>_imu_<equipo>.csv` (columnas `t_s, ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps`) y
+`<sesión>_video_<cámara>.mp4` con su `.json` si hubo cámaras (por ejemplo `P01_tug_1_imu_M5StickS3.csv` y
+`P01_tug_1_video_Cámara_frontal.mp4`). Las sesiones grabadas antes de este cambio conservan los nombres
+`imu_<equipo>.csv` y `video_<cámara>.mp4`, y la pestaña Procesar abre los dos. Además: `respaldo_<equipo>.bin`, `paquetes_<equipo>.csv`
 (hora de llegada de cada paquete), `sesion.json`, y después del procesamiento `puntos_video.csv` y `resultado.json`.
 Todas las sesiones procesadas se reúnen en `resultados_etapa2.csv`.
 

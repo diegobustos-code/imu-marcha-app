@@ -32,6 +32,7 @@ class SimuladorEquipo:
         self.activo = False
         self.grabando = False
         self.sesion = ""
+        self.aviso = None              # último /aviso del PC (texto, ok)
         self.archivo = None
         self.bytes = 0
         self.secuencia = 0
@@ -210,6 +211,9 @@ class SimuladorEquipo:
                     if ok:
                         f.unlink()
                     self.enviar(200 if ok else 404, {"ok": ok})
+                elif u.path == "/aviso":                 # firmware 2.1: aviso del PC en la pantalla
+                    sim.aviso = (q.get("txt", ""), q.get("ok", "1") != "0")
+                    self.enviar(200, {"ok": True})
                 else:
                     self.enviar(404, {"error": "ruta desconocida"})
         return H

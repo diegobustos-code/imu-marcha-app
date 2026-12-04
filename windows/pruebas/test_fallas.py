@@ -26,7 +26,7 @@ def revisar_csv(carpeta, etiqueta="Simulador", reinicios=0):
     e = next(x for x in meta["equipos"] if x["etiqueta"] == etiqueta)
     assert e["faltantes_final"] == 0, e
     assert e["reinicios"] == reinicios, e
-    df = pd.read_csv(carpeta / f"imu_{etiqueta}.csv")
+    df = pd.read_csv(carpeta / RG.archivo_imu(carpeta.name, etiqueta))
     dt = np.diff(df["t_s"])
     assert dt.max() < 0.0105 and dt.min() > 0.0095, (dt.min(), dt.max())
     return meta, e, df

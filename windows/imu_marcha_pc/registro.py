@@ -5,7 +5,17 @@ puede recibir a la vez del celular y de cualquier IMU (M5StickS3, M5StickC Plus2
 
 Los celulares con la pantalla «Cámara» abierta también aparecen como equipos (rol «camara»): no envían
 datos, pero graban video al iniciar el registro y, al detener, el PC descarga el video con el nombre de la
-sesión (video_<cámara>.mp4) a la misma carpeta que los datos de la IMU.
+sesión a la misma carpeta que los datos de la IMU.
+
+Nombres: todo lo de una sesión empieza con su nombre, para que el video y los datos se emparejen solos:
+<sesión>_imu_<equipo>.csv y <sesión>_video_<cámara>.mp4 (por ejemplo P01_tug_1_imu_M5StickS3.csv y
+P01_tug_1_video_frontal.mp4). En el celular el video se llama <sesión>.mp4 y en la IMU el respaldo <sesión>.bin.
+
+Memoria de los equipos: cuando el respaldo (o el video) se descargó completo y se comprobó su tamaño, el PC lo
+borra del equipo y le avisa (firmware 2.1 lo muestra en pantalla). Si algo falla, no se borra nada.
+
+Tipo de registro: «estudio» guarda en <carpeta>/<participante>/<sesión>; «prueba» guarda en
+<carpeta>/_pruebas/<participante>/<sesión>, y sus resultados no entran a resultados_etapa2.csv.
 """
 import collections
 import json
@@ -387,8 +397,24 @@ def nombre_sesion(participante, condicion, repeticion):
     return limpiar(f"{participante}_{condicion}_{repeticion}")
 
 
-def carpeta_sesion(base, participante, sesion):
-    return Path(base) / limpiar(participante) / sesion
+CARPETA_PRUEBAS = "_pruebas"
+
+
+def carpeta_sesion(base, participante, sesion, tipo="estudio"):
+    raiz = Path(base) / CARPETA_PRUEBAS if tipo == "prueba" else Path(base)
+    return raiz / limpiar(participante) / sesion
+
+
+def es_prueba(carpeta):
+    return CARPETA_PRUEBAS in Path(carpeta).parts
+
+
+def archivo_imu(sesion, etiqueta):
+    return f"{sesion}_imu_{etiqueta}.csv"
+
+
+def archivo_video(sesion, etiqueta, ext="mp4"):
+    return f"{sesion}_video_{etiqueta}.{ext}"
 
 
 def etiqueta_archivo(eq):
@@ -469,6 +495,7 @@ def armar_equipo(carpeta, info, vivos, tramos_resp):
     """Une lo recibido en vivo con el respaldo, tramo por tramo (un tramo por cada encendido del equipo),
     y escribe imu_<equipo>.csv y paquetes_<equipo>.csv. Devuelve el resumen para sesion.json."""
     etiqueta = info["etiqueta"]
+    nombre_csv = archivo_imu(Path(carpeta).name, etiqueta)
     tramos_vivo = P.separar_tramos(vivos)
     n = max(len(tramos_vivo), len(tramos_resp))
     tramos_finales, recuperados, faltantes, perdidos_vivo = [], 0, 0, 0
@@ -494,7 +521,7 @@ def armar_equipo(carpeta, info, vivos, tramos_resp):
         tramos_finales.append(orden)
     df, reinicios = P.paquetes_a_tabla(None, tramos=tramos_finales)
     if len(df):
-        P.guardar_csv(df, carpeta / f"imu_{etiqueta}.csv")
+        P.guardar_csv(df, carpeta / nombre_csv)
     reloj, relojes = None, []
     if vivos and len(df):
         for k, tv in enumerate(tramos_vivo):
@@ -516,7 +543,7 @@ def armar_equipo(carpeta, info, vivos, tramos_resp):
                      ).to_csv(carpeta / f"paquetes_{etiqueta}.csv", index=False)
     return {
         "equipo": info["nombre"], "ip": info["ip"], "mac": info.get("mac", ""), "etiqueta": etiqueta,
-        "archivo": f"imu_{etiqueta}.csv", "paquetes_en_vivo": len(vivos), "perdidos_en_vivo": perdidos_vivo,
+        "archivo": nombre_csv, "paquetes_en_vivo": len(vivos), "perdidos_en_vivo": perdidos_vivo,
         "recuperados_del_respaldo": recuperados, "faltantes_final": max(faltantes, 0),
         "muestras": int(len(df)), "duracion_s": round(float(df["t_s"].iloc[-1]), 2) if len(df) else 0.0,
         "reinicios": reinicios, "con_respaldo": bool(tramos_resp), "tramos_respaldo": len(tramos_resp),
@@ -638,10 +665,10 @@ def cerrar_y_bajar_video(info, sesion, carpeta, mensajes, progreso=lambda t: Non
     try:
         meta_video = pedir_reintentando(ip, "/camara/archivo?n=" + urllib.parse.quote(f"{sesion}.json"),
                                         intentos=intentos, timeout=10)
-        escribir_json(carpeta / f"video_{etiqueta}.json", meta_video)
+        escribir_json(carpeta / archivo_video(sesion, etiqueta, "json"), meta_video)
     except Exception:  # noqa: BLE001
         pass
-    archivo = f"video_{etiqueta}.mp4"
+    archivo = archivo_video(sesion, etiqueta)
     tam = lista[f"{sesion}.mp4"]
     for k in range(intentos):
         try:
@@ -662,6 +689,7 @@ def actualizar_video_en_sesion(carpeta, resumen):
     vids.append(resumen)
     meta["videos"] = vids
     meta["pendientes"] = [p for p in meta.get("pendientes", []) if p != resumen["etiqueta"]]
+    meta["todo_ok"], meta["problemas"] = veredicto(meta)
     escribir_json(carpeta / "sesion.json", meta)
 
 
@@ -679,6 +707,7 @@ def actualizar_equipo_en_sesion(carpeta, resumen):
     eqs.append(resumen)
     meta["equipos"] = eqs
     meta["pendientes"] = [p for p in meta.get("pendientes", []) if p != resumen["etiqueta"]]
+    meta["todo_ok"], meta["problemas"] = veredicto(meta)
     escribir_json(carpeta / "sesion.json", meta)
 
 
@@ -702,6 +731,7 @@ def procesar_pendientes(base, equipos_activos, mensajes=None):
             if not ok:
                 quedan.append(p)
                 continue
+            resumen["liberado_en_equipo"] = liberar_video(dict(p, ip=eq.ip), p["sesion"], carpeta, resumen)
             actualizar_video_en_sesion(carpeta, resumen)
             mensajes.append(f"{p['nombre']}: video pendiente de {p['sesion']} descargado ({resumen['archivo']}).")
             continue
@@ -718,6 +748,7 @@ def procesar_pendientes(base, equipos_activos, mensajes=None):
             continue
         vivos = P.leer_diario(carpeta / f"vivo_{p['etiqueta']}.dat")
         resumen = armar_equipo(carpeta, info, vivos, tramos)
+        resumen["liberado_en_equipo"] = liberar_respaldo(info, p["sesion"], carpeta, resumen)
         actualizar_equipo_en_sesion(carpeta, resumen)
         mensajes.append(f"{p['nombre']}: respaldo pendiente de {p['sesion']} recuperado; "
                         f"faltantes {resumen['faltantes_final']}.")
@@ -725,15 +756,83 @@ def procesar_pendientes(base, equipos_activos, mensajes=None):
     return mensajes
 
 
+# ---------------------------------------------------------------- memoria de los equipos
+def avisar_equipo(ip, texto, ok=True):
+    """Muestra un aviso en la pantalla de la IMU (firmware 2.1; los anteriores lo ignoran)."""
+    try:
+        pedir(ip, "/aviso?" + urllib.parse.urlencode({"txt": texto[:60], "ok": "1" if ok else "0"}), timeout=2)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def respaldo_verificado(ip, sesion, carpeta, etiqueta):
+    """True si cada archivo de la sesión en el equipo tiene una copia en el PC del mismo tamaño."""
+    archivos = archivos_de_sesion(pedir(ip, "/archivos", timeout=5), sesion)
+    if not archivos:
+        return False
+    for k, (_, tam) in enumerate(archivos):
+        local = Path(carpeta) / (f"respaldo_{etiqueta}.bin" if k == 0 else f"respaldo_{etiqueta}_cont{k}.bin")
+        if not local.exists() or local.stat().st_size != tam:
+            return False
+    return True
+
+
+def liberar_respaldo(info, sesion, carpeta, resumen):
+    """Borra el respaldo de la IMU solo si la copia del PC está completa (mismo tamaño, archivo por archivo)
+    y el CSV de la sesión quedó escrito. Devuelve True si quedó borrado."""
+    if not resumen.get("muestras") or not (Path(carpeta) / resumen["archivo"]).exists():
+        return False
+    try:
+        if not respaldo_verificado(info["ip"], sesion, carpeta, info["etiqueta"]):
+            return False
+        for nombre, _ in archivos_de_sesion(pedir(info["ip"], "/archivos", timeout=5), sesion):
+            pedir_reintentando(info["ip"], "/borrar?n=" + urllib.parse.quote(nombre), intentos=2, timeout=3)
+        return not archivos_de_sesion(pedir(info["ip"], "/archivos", timeout=5), sesion)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def liberar_video(info, sesion, carpeta, resumen):
+    """Borra el video del celular solo si la copia del PC tiene el mismo tamaño que el original."""
+    local = Path(carpeta) / (resumen.get("archivo") or "")
+    if not resumen.get("con_video") or not local.is_file() or local.stat().st_size != resumen.get("bytes"):
+        return False
+    borrar_video_en_camara(info["ip"], sesion)
+    try:
+        lista = {f["nombre"] for f in pedir(info["ip"], "/camara/archivos", timeout=5)}
+        return f"{sesion}.mp4" not in lista
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def veredicto(meta):
+    """(todo_ok, lista de problemas) de una sesión ya guardada."""
+    problemas = []
+    for e in meta.get("equipos", []):
+        if not e.get("muestras"):
+            problemas.append(f"{e['equipo']}: no se guardaron datos")
+        elif e.get("faltantes_final"):
+            problemas.append(f"{e['equipo']}: faltan {e['faltantes_final']} paquetes")
+    for v in meta.get("videos", []):
+        if not v.get("con_video"):
+            problemas.append(f"{v['equipo']}: el video no se descargó")
+    for p in meta.get("pendientes", []):
+        problemas.append(f"{p}: quedó pendiente")
+    return not problemas, problemas
+
+
 # ---------------------------------------------------------------- sesión
 def finalizar(carpeta, equipos_info, meta, mensajes, progreso=lambda t: None, recuperada=False):
     """Cierra una sesión (normal o recuperada): /fin, descarga, unión y sesion.json."""
     base = Path(meta["base"])
+    liberar = meta.get("liberar", True)
     resumen, pendientes, videos = [], [], []
     for info in equipos_info:
         if info.get("tipo") == "camara":
             progreso(f"Deteniendo la cámara {info['nombre']}…")
             r, ok = cerrar_y_bajar_video(info, meta["sesion"], carpeta, mensajes, progreso)
+            if ok and liberar:
+                r["liberado_en_equipo"] = liberar_video(info, meta["sesion"], carpeta, r)
             if not ok:
                 pendientes.append(info["etiqueta"])
                 agregar_pendiente(base, {**info, "carpeta": str(carpeta), "sesion": meta["sesion"]})
@@ -749,6 +848,9 @@ def finalizar(carpeta, equipos_info, meta, mensajes, progreso=lambda t: None, re
             tramos = respaldo_local(carpeta, info["etiqueta"])      # por si ya se había bajado antes
         vivos = P.leer_diario(carpeta / f"vivo_{info['etiqueta']}.dat")
         r = armar_equipo(carpeta, info, vivos, tramos)
+        if ok and liberar:
+            progreso(f"Comprobando la copia y liberando la memoria de {info['nombre']}…")
+            r["liberado_en_equipo"] = liberar_respaldo(info, meta["sesion"], carpeta, r)
         if info.get("control") and not ok:
             pendientes.append(info["etiqueta"])
             agregar_pendiente(base, {**info, "carpeta": str(carpeta), "sesion": meta["sesion"]})
@@ -758,13 +860,23 @@ def finalizar(carpeta, equipos_info, meta, mensajes, progreso=lambda t: None, re
     meta = dict(meta)
     meta.update({"equipos": resumen, "videos": videos, "mensajes": mensajes, "pendientes": pendientes,
                  "recuperada": recuperada})
+    meta["todo_ok"], meta["problemas"] = veredicto(meta)
     escribir_json(carpeta / "sesion.json", meta)
     (carpeta / "en_curso.json").unlink(missing_ok=True)
+    for info in equipos_info:
+        if info.get("tipo") != "camara" and info.get("control"):
+            e = next((x for x in resumen if x["etiqueta"] == info["etiqueta"]), {})
+            if meta["todo_ok"]:
+                avisar_equipo(info["ip"], f"OK {meta['sesion']}" + (" (borrado)" if e.get("liberado_en_equipo") else ""))
+            else:
+                avisar_equipo(info["ip"], f"REVISAR {meta['sesion']} en el PC", ok=False)
     return meta
 
 
 def sesiones_sin_terminar(base):
-    return sorted(Path(base).glob("*/*/en_curso.json")) if Path(base).exists() else []
+    if not Path(base).exists():
+        return []
+    return sorted(list(Path(base).glob("*/*/en_curso.json")) + list((Path(base) / CARPETA_PRUEBAS).glob("*/*/en_curso.json")))
 
 
 def recuperar_sesion(carpeta, progreso=lambda t: None):
@@ -820,15 +932,17 @@ class Registro:
     marcada con en_curso.json hasta que termina bien, las órdenes se reintentan, y si un respaldo no se
     puede bajar queda en pendientes.json para descargarlo cuando el equipo vuelva."""
 
-    def __init__(self, equipos, base, participante, condicion, repeticion, notas=""):
+    def __init__(self, equipos, base, participante, condicion, repeticion, notas="", tipo="estudio", liberar=True):
         self.equipos = equipos
+        self.tipo = tipo
+        self.liberar = liberar
         self.base = Path(base)
         self.participante = limpiar(participante)
         self.condicion = condicion
         self.repeticion = repeticion
         self.notas = notas
         self.sesion = nombre_sesion(participante, condicion, repeticion)
-        self.carpeta = carpeta_sesion(base, participante, self.sesion)
+        self.carpeta = carpeta_sesion(base, participante, self.sesion, tipo)
         self.inicio = None
         self.mensajes = []
         self.infos = []
@@ -836,7 +950,8 @@ class Registro:
     def meta_base(self):
         return {"sesion": self.sesion, "participante": self.participante, "condicion": self.condicion,
                 "repeticion": self.repeticion, "notas": self.notas, "base": str(self.base),
-                "inicio": self.inicio.isoformat(timespec="seconds"), "fs_hz": P.FS}
+                "inicio": self.inicio.isoformat(timespec="seconds"), "fs_hz": P.FS,
+                "tipo": self.tipo, "liberar": self.liberar}
 
     def iniciar(self):
         self.carpeta.mkdir(parents=True, exist_ok=True)

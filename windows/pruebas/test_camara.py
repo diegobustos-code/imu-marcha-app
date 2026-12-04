@@ -39,7 +39,9 @@ def test_camara_e_imu_en_la_misma_sesion(tmp_path):
     assert not cam.grabando
     assert len(meta["videos"]) == 1 and not meta["pendientes"], meta
     v = meta["videos"][0]
-    assert v["con_video"] and v["archivo"].startswith("video_") and v["archivo"].endswith(".mp4")
+    assert v["con_video"] and v["archivo"] == "P01_normal_1_video_" + v["etiqueta"] + ".mp4"
+    assert meta["equipos"][0]["archivo"].startswith("P01_normal_1_imu_")   # mismo prefijo: se emparejan solos
+    assert v["liberado_en_equipo"] and not list((tmp_path / "cam").glob("*.mp4"))   # memoria del celular liberada
     assert (reg.carpeta / v["archivo"]).stat().st_size == v["bytes"] > 0
     assert (reg.carpeta / v["archivo"].replace(".mp4", ".json")).exists()
     assert abs(v["reloj_celular_menos_pc_ms"] - 1500) < 100       # diferencia de relojes medida
@@ -87,3 +89,22 @@ def test_descartar_borra_el_video_del_celular(tmp_path):
         rx.activo = False
         cam.detener()
     assert destino is not None and not list((tmp_path / "cam").glob("*.mp4"))
+
+
+def test_modo_prueba_no_entra_al_estudio(tmp_path):
+    imu = SimuladorEquipo(frecuencia=1.9, carpeta=tmp_path / "imu").iniciar()
+    rx = Receptor(); rx.start()
+    try:
+        assert esperar(lambda: any(e.control for e in rx.lista()))
+        reg = Registro(rx.lista(), tmp_path / "d", "P01", "normal", 1, tipo="prueba", liberar=False)
+        reg.iniciar()
+        time.sleep(2)
+        meta = reg.detener()
+    finally:
+        rx.activo = False
+        imu.detener()
+    assert reg.carpeta == tmp_path / "d" / "_pruebas" / "P01" / "P01_normal_1"
+    assert RG.es_prueba(reg.carpeta) and meta["tipo"] == "prueba"
+    assert not (tmp_path / "d" / "P01").exists()
+    # con «liberar» apagado el respaldo queda en el equipo
+    assert not meta["equipos"][0].get("liberado_en_equipo") and list((tmp_path / "imu").glob("P01_normal_1*.bin"))

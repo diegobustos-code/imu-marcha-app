@@ -37,15 +37,21 @@ def test_registro_con_respaldo(tmp_path):
     assert info["faltantes_final"] == 0                      # el respaldo rellenó todo
     assert info["recuperados_del_respaldo"] >= info["perdidos_en_vivo"] - 2
     carpeta = tmp_path / "datos" / "P01" / "P01_normal_1"
-    df = pd.read_csv(carpeta / "imu_Simulador.csv")
+    df = pd.read_csv(carpeta / "P01_normal_1_imu_Simulador.csv")
     assert list(df.columns) == P.COLUMNAS
     dt = np.diff(df["t_s"])
     assert abs(np.median(dt) - 0.01) < 1e-6 and dt.max() < 0.0105   # sin huecos
-    t, acc = A.leer_imu(carpeta / "imu_Simulador.csv")
+    t, acc = A.leer_imu(carpeta / "P01_normal_1_imu_Simulador.csv")
     # frecuencia después de los saltos (t > 7 s)
     r = A.frecuencia_imu(t, acc, ventana=(7, t[-1]))
     assert abs(r["frec_dominante_hz"] - 1.9) < 0.02, r
-    assert json.loads((carpeta / "sesion.json").read_text(encoding="utf-8"))["participante"] == "P01"
+    guardado = json.loads((carpeta / "sesion.json").read_text(encoding="utf-8"))
+    assert guardado["participante"] == "P01" and guardado["tipo"] == "estudio"
+    # descarga verificada: el respaldo se borró del equipo y la sesión quedó OK
+    assert info["liberado_en_equipo"] and guardado["todo_ok"], guardado.get("problemas")
+    assert not list((tmp_path / "equipo").glob("P01_normal_1*.bin"))
+    assert sim.aviso and sim.aviso[1] and "OK P01_normal_1" in sim.aviso[0]
+    assert (carpeta / "respaldo_Simulador.bin").exists()          # la copia del PC se conserva
 
 
 def test_regla_errores_gruesos():
@@ -127,3 +133,14 @@ def test_sesion_guarda_reloj(tmp_path):
         rx.activo = False; sim.detener()
     rel = meta["equipos"][0]["reloj"]
     assert rel is not None and rel["incertidumbre_ms"] < 15 and abs(rel["inicio_pc"] - time.time()) < 60
+
+
+def test_revisar_sensor_quieto():
+    rng = np.random.default_rng(1)
+    n = 1000
+    quieta = np.column_stack([rng.normal(0, 0.003, n), rng.normal(0, 0.003, n), rng.normal(1.0, 0.003, n),
+                              rng.normal(0.8, 0.1, n), rng.normal(-0.5, 0.1, n), rng.normal(0.2, 0.1, n)])
+    r = A.revisar_sensor_quieto(quieta)
+    assert r["ok"] and r["quieta"] and abs(r["g_media"] - 1) < 0.01
+    movida = quieta.copy(); movida[:, 2] += 0.3 * np.sin(np.arange(n) / 10)
+    assert not A.revisar_sensor_quieto(movida)["quieta"]

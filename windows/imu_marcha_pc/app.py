@@ -111,6 +111,11 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.btn_red.setToolTip("Elegir si la IMU crea su propia red (directo) o se une a un router 2.4 GHz")
         self.btn_red.clicked.connect(self.dialogo_red)
         fila.addWidget(self.btn_red)
+        self.btn_sensor = QtWidgets.QPushButton(E.icono("onda"), " Revisar sensor…")
+        self.btn_sensor.setToolTip("Con la IMU quieta sobre la mesa: revisa que mida 1 g y que el giroscopio no tenga "
+                                   "un desvío grande, con los últimos 10 s del equipo seleccionado.")
+        self.btn_sensor.clicked.connect(self.revisar_sensor)
+        fila.addWidget(self.btn_sensor)
         fila.addStretch()
         v.addLayout(fila)
         self.chk_encender = QtWidgets.QCheckBox("Encender solos los celulares en modo remoto")
@@ -135,17 +140,32 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.ed_part = QtWidgets.QLineEdit(cfg.value("participante", "P01"))
         self.ed_part.setToolTip("Código del participante; nunca el nombre de la persona")
         f.addRow("Participante:", self.ed_part)
+        self.cb_tipo = QtWidgets.QComboBox()
+        self.cb_tipo.addItem("Estudio: agregar datos al estudio", "estudio")
+        self.cb_tipo.addItem("Prueba de caminata (no entra al estudio)", "prueba")
+        self.cb_tipo.setToolTip("«Prueba» guarda en la carpeta _pruebas y sus resultados no se suman a "
+                                "resultados_etapa2.csv. Sirve para ensayar, calibrar o mostrar el equipo.")
+        self.cb_tipo.setCurrentIndex(1 if cfg.value("tipo", "estudio") == "prueba" else 0)
+        f.addRow("Tipo de registro:", self.cb_tipo)
         self.cb_cond = QtWidgets.QComboBox(); self.cb_cond.addItems(CONDICIONES)
         f.addRow("Condición:", self.cb_cond)
         self.sp_rep = QtWidgets.QSpinBox(); self.sp_rep.setRange(1, 20)
         f.addRow("Repetición:", self.sp_rep)
         self.ed_notas = QtWidgets.QLineEdit()
         f.addRow("Notas:", self.ed_notas)
+        self.chk_liberar = QtWidgets.QCheckBox("Borrar del equipo el respaldo y el video ya verificados en el PC")
+        self.chk_liberar.setChecked(cfg.value("liberar", "true") in (True, "true"))
+        self.chk_liberar.setToolTip("Al detener, el PC descarga el respaldo de la IMU y el video del celular, comprueba "
+                                    "que la copia tenga el mismo tamaño y recién ahí los borra del equipo. "
+                                    "Si algo falla, no se borra nada.")
+        f.addRow("", self.chk_liberar)
         self.lbl_sesion = QtWidgets.QLabel()
+        self.lbl_sesion.setWordWrap(True)
         f.addRow("Se guardará en:", self.lbl_sesion)
         for w in (self.ed_base, self.ed_part):
             w.textChanged.connect(self.actualizar_nombre)
         self.cb_cond.currentIndexChanged.connect(self.actualizar_nombre)
+        self.cb_tipo.currentIndexChanged.connect(self.actualizar_nombre)
         self.sp_rep.valueChanged.connect(self.actualizar_nombre)
         izq.addWidget(datos)
 
@@ -172,6 +192,10 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.lbl_alerta.setStyleSheet("background:#B00;color:white;padding:6px;font-weight:bold;")
         self.lbl_alerta.hide()
         izq.addWidget(self.lbl_alerta)
+        self.lbl_ok = QtWidgets.QLabel()
+        self.lbl_ok.setWordWrap(True)
+        self.lbl_ok.hide()
+        izq.addWidget(self.lbl_ok)
         fila_p = QtWidgets.QHBoxLayout()
         self.lbl_pend = QtWidgets.QLabel()
         self.btn_recuperar = QtWidgets.QPushButton(E.icono("descargar"), " Recuperar respaldos…")
@@ -220,9 +244,12 @@ class PestanaRegistro(QtWidgets.QWidget):
         if d:
             self.ed_base.setText(d)
 
+    def tipo(self):
+        return self.cb_tipo.currentData() or "estudio"
+
     def actualizar_nombre(self):
         s = nombre_sesion(self.ed_part.text(), self.cb_cond.currentText(), self.sp_rep.value())
-        ruta = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s)
+        ruta = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s, self.tipo())
         self.lbl_sesion.setText(str(ruta))
         self.lbl_sesion.setStyleSheet(f"color:{E.ROJO};" if ruta.exists() else "")
         self.lbl_sesion.setToolTip("Ya existe: sube la repetición para no sobrescribir" if ruta.exists() else "")
@@ -277,6 +304,12 @@ class PestanaRegistro(QtWidgets.QWidget):
                 est = "control remoto OK" if eq.control else ("sin control (solo recepción)" if eq.control is False else "…")
                 if eq.red_texto():
                     est += " · " + eq.red_texto()
+                n_arch = (eq.estado or {}).get("archivos")
+                if n_arch:
+                    est += f" · {n_arch} respaldo(s) en memoria"
+                temp = (eq.estado or {}).get("temp_c")
+                if temp is not None and temp > 50:
+                    est += f" · {temp:.0f} °C"
             sinc = eq.sincronia() if eq.activo() else None
             txt_sinc, nivel = R.estado_texto(sinc) if eq.activo() else ("—", "pendiente")
             listo, motivos = eq.listo()
@@ -499,7 +532,7 @@ class PestanaRegistro(QtWidgets.QWidget):
                 if r != QtWidgets.QMessageBox.Yes:
                     return
             s = nombre_sesion(self.ed_part.text(), self.cb_cond.currentText(), self.sp_rep.value())
-            destino = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s)
+            destino = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s, self.tipo())
             if destino.exists() and any(destino.iterdir()):
                 r = QtWidgets.QMessageBox.question(self, "La sesión ya existe",
                                                    f"{destino}\nya tiene archivos. ¿Sobrescribir?")
@@ -507,18 +540,22 @@ class PestanaRegistro(QtWidgets.QWidget):
                     return
             cfg = configuracion()
             cfg.setValue("carpeta", self.ed_base.text()); cfg.setValue("participante", self.ed_part.text())
+            cfg.setValue("tipo", self.tipo()); cfg.setValue("liberar", "true" if self.chk_liberar.isChecked() else "false")
             try:
                 self.registro = Registro(eqs, self.ed_base.text(), self.ed_part.text(), self.cb_cond.currentText(),
-                                         self.sp_rep.value(), self.ed_notas.text())
+                                         self.sp_rep.value(), self.ed_notas.text(), tipo=self.tipo(),
+                                         liberar=self.chk_liberar.isChecked())
                 self.registro.iniciar()
             except Exception as e:
                 QtWidgets.QMessageBox.critical(self, "No se pudo iniciar", str(e))
                 self.registro = None
                 return
             self.inicio = time.time()
+            self.lbl_ok.hide()
             for m in self.registro.mensajes:
                 self.escribir(m)
-            self.escribir(f"Registro iniciado: {self.registro.sesion} con {', '.join(e.nombre for e in eqs)}. "
+            self.escribir(("PRUEBA (no entra al estudio) · " if self.tipo() == "prueba" else "") +
+                          f"Registro iniciado: {self.registro.sesion} con {', '.join(e.nombre for e in eqs)}. "
                           "Recuerda la marca de sincronización (un salto, o 5 s de pie quieto en adultos mayores).")
             self.btn_descartar.setEnabled(True)
             self.btn_descartar.setText(" Descartar")
@@ -600,12 +637,16 @@ class PestanaRegistro(QtWidgets.QWidget):
                 self.escribir(f"{e['equipo']}: {e['muestras']} muestras ({e['duracion_s']} s); perdidos en vivo "
                               f"{e['perdidos_en_vivo']}, recuperados del respaldo {e['recuperados_del_respaldo']}, "
                               f"faltantes {e['faltantes_final']} → {e['archivo']}")
+                if e.get("liberado_en_equipo"):
+                    self.escribir("   copia verificada en el PC; respaldo borrado de la memoria del equipo")
                 if e.get("reloj"):
                     rl = e["reloj"]
                     self.escribir(f"   reloj: inicio {rl['inicio_pc_hora']} (±{rl['incertidumbre_ms']:.0f} ms), "
                                   f"deriva {rl['deriva_ppm']:+.0f} ppm")
-            self.escribir(f"Sesión guardada en {carpeta_sesion(self.ed_base.text(), meta['participante'], meta['sesion'])}")
-            self.ultima_sesion = carpeta_sesion(self.ed_base.text(), meta['participante'], meta['sesion'])
+            tipo = meta.get("tipo", "estudio")
+            self.ultima_sesion = carpeta_sesion(self.ed_base.text(), meta['participante'], meta['sesion'], tipo)
+            self.escribir(f"Sesión guardada en {self.ultima_sesion}")
+            self.mostrar_veredicto(meta)
             self.btn_descartar.setEnabled(True)
             self.btn_descartar.setText(" Descartar la última")
             if meta.get("pendientes"):
@@ -616,6 +657,41 @@ class PestanaRegistro(QtWidgets.QWidget):
             if not meta.get("recuperada"):
                 self.sp_rep.setValue(self.sp_rep.value() + 1)
         self.actualizar_nombre()
+
+    def mostrar_veredicto(self, meta):
+        """Franja verde si todo quedó bien guardado (y la memoria de los equipos liberada); ámbar si hay que revisar."""
+        ok, problemas = meta.get("todo_ok"), meta.get("problemas") or []
+        eqs = meta.get("equipos", []) + meta.get("videos", [])
+        liberados = sum(1 for e in eqs if e.get("liberado_en_equipo"))
+        prueba = " (prueba, no entra al estudio)" if meta.get("tipo") == "prueba" else ""
+        if ok:
+            txt = f"✔ Todo OK: {meta['sesion']}{prueba} quedó completo en el PC"
+            if liberados:
+                txt += f" y se liberó la memoria de {liberados} equipo(s)"
+            self.lbl_ok.setStyleSheet(f"background:{E.VERDE};color:white;padding:6px;font-weight:bold;")
+        else:
+            txt = f"⚠ Revisar {meta['sesion']}{prueba}: " + "; ".join(problemas) + \
+                  ". No se borró nada de los equipos que no quedó verificado."
+            self.lbl_ok.setStyleSheet(f"background:{E.AMBAR};color:white;padding:6px;font-weight:bold;")
+        self.lbl_ok.setText(txt)
+        self.lbl_ok.show()
+        self.escribir(txt)
+
+    def revisar_sensor(self):
+        lista = [eq for eq in self.rx.lista() if eq.activo() and not eq.es_camara]
+        if not lista:
+            QtWidgets.QMessageBox.information(self, "Revisar sensor", "No hay ninguna IMU enviando datos.")
+            return
+        fila = self.tabla.currentRow()
+        todos = self.rx.lista()
+        eq = todos[fila] if 0 <= fila < len(todos) and todos[fila] in lista else lista[0]
+        t, v = eq.ventana()
+        if len(t) < 5 * P.FS:
+            QtWidgets.QMessageBox.information(self, "Revisar sensor", "Faltan datos: espera unos segundos con la IMU quieta.")
+            return
+        r = A.revisar_sensor_quieto(v)
+        QtWidgets.QMessageBox.information(self, f"Revisar sensor · {eq.nombre}", r["texto"])
+        self.escribir(f"Revisión del sensor de {eq.nombre}: " + r["resumen"])
 
 
 class DialogoRed(QtWidgets.QDialog):
@@ -731,15 +807,19 @@ class DialogoRespaldos(QtWidgets.QDialog):
         self.resize(760, 420)
         self.rx, self.base = rx, Path(base)
         v = QtWidgets.QVBoxLayout(self)
-        v.addWidget(QtWidgets.QLabel("Respaldos guardados en la memoria de los equipos conectados. Al bajarlos se unen "
-                                     "con lo recibido en vivo y se rehace el CSV de la sesión."))
+        v.addWidget(QtWidgets.QLabel(
+            "Respaldos guardados en la memoria de las IMU conectadas. Los que tienen sesión en el PC se bajan y se unen "
+            "con lo recibido en vivo. Los que no tienen sesión (por ejemplo, grabados con el botón del equipo) se bajan "
+            "a la carpeta _sin_sesion como CSV. «Liberar» borra del equipo solo lo que ya tiene una copia completa "
+            "en el PC."))
         self.tabla = QtWidgets.QTableWidget(0, 5)
         self.tabla.setHorizontalHeaderLabels(["", "Equipo", "Archivo", "Tamaño", "Sesión en el PC"])
         self.tabla.horizontalHeader().setStretchLastSection(True)
         v.addWidget(self.tabla, 1)
         self.lbl = QtWidgets.QLabel(); v.addWidget(self.lbl)
         h = QtWidgets.QHBoxLayout()
-        for txt, fn in [("Actualizar", self.cargar), ("Bajar y unir los marcados", self.bajar),
+        for txt, fn in [("Actualizar", self.cargar), ("Bajar los marcados", self.bajar),
+                        ("Liberar lo ya guardado en el PC", self.liberar),
                         ("Borrar del equipo los marcados", self.borrar), ("Cerrar", self.accept)]:
             b = QtWidgets.QPushButton(txt); b.clicked.connect(fn); h.addWidget(b)
         v.addLayout(h)
@@ -761,13 +841,15 @@ class DialogoRespaldos(QtWidgets.QDialog):
                 if not nombre.endswith(".bin"):
                     continue
                 sesion = nombre[:-4].split("_cont")[0]
-                carpetas = sorted(self.base.glob(f"*/{sesion}"))
+                carpetas = sorted(list(self.base.glob(f"*/{sesion}")) +
+                                  list((self.base / RG.CARPETA_PRUEBAS).glob(f"*/{sesion}")))
                 self.filas.append((eq, nombre, f["bytes"], sesion, carpetas[0] if carpetas else None))
         self.tabla.setRowCount(len(self.filas))
         for i, (eq, nombre, tam, sesion, carpeta) in enumerate(self.filas):
             chk = QtWidgets.QTableWidgetItem(); chk.setCheckState(QtCore.Qt.Unchecked)
             self.tabla.setItem(i, 0, chk)
-            for j, txt in enumerate([eq.nombre, nombre, f"{tam / 1024:.0f} kB", str(carpeta) if carpeta else "— (no existe)"], 1):
+            for j, txt in enumerate([eq.nombre, nombre, f"{tam / 1024:.0f} kB",
+                                     str(carpeta) if carpeta else "— sin sesión (se baja a _sin_sesion)"], 1):
                 self.tabla.setItem(i, j, QtWidgets.QTableWidgetItem(txt))
         self.lbl.setText(f"{len(self.filas)} respaldo(s) en {len({f[0].ip for f in self.filas})} equipo(s).")
 
@@ -779,7 +861,22 @@ class DialogoRespaldos(QtWidgets.QDialog):
         hechos = set()
         msgs = []
         for eq, nombre, tam, sesion, carpeta in self.marcados():
-            if carpeta is None or (eq.ip, sesion) in hechos:
+            if carpeta is None:
+                try:
+                    destino = self.base / "_sin_sesion" / RG.etiqueta_archivo(eq)
+                    destino.mkdir(parents=True, exist_ok=True)
+                    datos = pedir(eq.ip, "/archivo?n=" + urllib.parse.quote(nombre), timeout=60, binario=True)
+                    if len(datos) != tam:
+                        raise IOError(f"descarga incompleta ({len(datos)} de {tam} bytes)")
+                    (destino / nombre).write_bytes(datos)
+                    df, _ = P.paquetes_a_tabla(P.leer_bin(destino / nombre))
+                    if len(df):
+                        P.guardar_csv(df, destino / (nombre[:-4] + "_imu.csv"))
+                    msgs.append(f"{nombre}: bajado a {destino}")
+                except Exception as e:  # noqa: BLE001
+                    msgs.append(f"{nombre}: error ({e})")
+                continue
+            if (eq.ip, sesion) in hechos:
                 continue
             hechos.add((eq.ip, sesion))
             meta = RG.leer_json(carpeta / "sesion.json", {}) or {}
@@ -790,6 +887,7 @@ class DialogoRespaldos(QtWidgets.QDialog):
                 tramos = RG.descargar_respaldo(eq.ip, sesion, carpeta, etiqueta)
                 vivos = P.leer_diario(carpeta / f"vivo_{etiqueta}.dat")
                 r = RG.armar_equipo(carpeta, datos, vivos, tramos)
+                r["liberado_en_equipo"] = False
                 RG.actualizar_equipo_en_sesion(carpeta, r)
                 RG.guardar_pendientes(self.base, [p for p in RG.leer_pendientes(self.base)
                                                   if not (p["carpeta"] == str(carpeta) and p["etiqueta"] == etiqueta)])
@@ -797,6 +895,32 @@ class DialogoRespaldos(QtWidgets.QDialog):
             except Exception as e:  # noqa: BLE001
                 msgs.append(f"{sesion}: error ({e})")
         self.lbl.setText(" · ".join(msgs) or "Marca al menos un respaldo con sesión en el PC.")
+
+    def liberar(self):
+        """Borra del equipo los respaldos que ya tienen una copia del mismo tamaño en su sesión del PC, o en
+        _sin_sesion. No pregunta por cada uno porque no se pierde nada."""
+        borrados, quedan = 0, 0
+        for eq, nombre, tam, sesion, carpeta in self.filas:
+            copia = None
+            if carpeta is not None:
+                meta = RG.leer_json(carpeta / "sesion.json", {}) or {}
+                info = next((e for e in meta.get("equipos", []) if e.get("mac") == eq.mac or e.get("ip") == eq.ip), None)
+                etiqueta = info["etiqueta"] if info else RG.etiqueta_archivo(eq)
+                k = 0 if "_cont" not in nombre else int(nombre[:-4].split("_cont")[1])
+                copia = carpeta / (f"respaldo_{etiqueta}.bin" if k == 0 else f"respaldo_{etiqueta}_cont{k}.bin")
+            else:
+                copia = self.base / "_sin_sesion" / RG.etiqueta_archivo(eq) / nombre
+            if copia.is_file() and copia.stat().st_size == tam:
+                try:
+                    pedir(eq.ip, "/borrar?n=" + urllib.parse.quote(nombre), timeout=3)
+                    borrados += 1
+                except Exception:  # noqa: BLE001
+                    quedan += 1
+            else:
+                quedan += 1
+        self.cargar()
+        self.lbl.setText(f"Liberados {borrados} respaldo(s) que ya estaban completos en el PC. "
+                         + (f"Quedan {quedan} sin copia: bájalos primero." if quedan else "La memoria quedó limpia."))
 
     def borrar(self):
         sel = self.marcados()
@@ -905,7 +1029,7 @@ class PestanaProcesar(QtWidgets.QWidget):
         self.carpeta = carpeta
         self.ed_carpeta.setText(str(carpeta))
         self.cb_imu.clear()
-        self.cb_imu.addItems(sorted(p.name for p in carpeta.glob("imu_*.csv")))
+        self.cb_imu.addItems(sorted(p.name for p in carpeta.glob("*imu_*.csv")))
         meta = carpeta / "sesion.json"
         if meta.exists():
             m = json.loads(meta.read_text(encoding="utf-8"))
@@ -914,7 +1038,7 @@ class PestanaProcesar(QtWidgets.QWidget):
         else:
             self.lbl_meta.setText("Sin sesion.json (carpeta creada a mano).")
         self.puntos = None
-        videos = sorted(carpeta.glob("video_*.mp4"))
+        videos = sorted(carpeta.glob("*video_*.mp4"))
         if videos and not self.ed_video.text().startswith(str(carpeta)):
             self.ed_video.setText(str(videos[0]))
             info_v = carpeta / (videos[0].stem + ".json")
@@ -1103,7 +1227,10 @@ class PestanaProcesar(QtWidgets.QWidget):
             "procesado": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         (self.carpeta / "resultado.json").write_text(json.dumps(fila, indent=2, ensure_ascii=False, default=float), encoding="utf-8")
-        tabla = Path(self.reg.ed_base.text()) / "resultados_etapa2.csv"
+        if RG.es_prueba(self.carpeta):      # las pruebas no se suman a los resultados del estudio
+            tabla = Path(self.reg.ed_base.text()) / RG.CARPETA_PRUEBAS / "resultados_pruebas.csv"
+        else:
+            tabla = Path(self.reg.ed_base.text()) / "resultados_etapa2.csv"
         try:
             tabla.parent.mkdir(parents=True, exist_ok=True)
             previo = pd.read_csv(tabla) if tabla.exists() else pd.DataFrame()
@@ -1115,7 +1242,7 @@ class PestanaProcesar(QtWidgets.QWidget):
             guardado = f"⚠ No se pudo escribir {tabla} (¿está abierto en Excel?). Quedó en resultado.json."
         aviso = ""
         if fila["condicion"] != "caminata_1min":
-            aviso = "\n(El umbral de 1,93 Hz se aplica solo a la caminata de 1 minuto.)"
+            aviso = f"\n(El umbral de {A.UMBRAL_RIESGO_HZ:.2f} Hz se aplica solo a la caminata de 1 minuto.)"
         self.lbl_res.setText(
             f"<b>Cámara:</b> {rv['frec_dominante_hz']:.3f} Hz ({rv['frec_dominante_hz'] * 60:.0f} pasos/min)"
             f"{' · corregida por la regla de errores gruesos' if rv['corregida'] else ''}<br>"
@@ -1181,7 +1308,7 @@ class PestanaConcordancia(QtWidgets.QWidget):
         un_min = t[t["condicion"] == "caminata_1min"]
         if len(un_min):
             acuerdo = (un_min["riesgo_camara"].astype(str) == un_min["riesgo_imu"].astype(str)).mean()
-            html += (f"<p><b>Umbral de 1,93 Hz (solo caminata de 1 minuto, análisis secundario):</b> "
+            html += (f"<p><b>Umbral de {A.UMBRAL_RIESGO_HZ:.2f} Hz (solo caminata de 1 minuto, análisis secundario):</b> "
                      f"cámara e IMU clasifican igual en el {100 * acuerdo:.0f} % de {len(un_min)} caminatas.</p>")
         html += "<p>Por condición:</p><table border=1 cellpadding=3 cellspacing=0><tr><th>Condición</th><th>n</th><th>Sesgo (Hz)</th></tr>"
         for cond, g in t.groupby("condicion"):

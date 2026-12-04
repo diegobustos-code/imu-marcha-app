@@ -22,7 +22,11 @@
 //      apretado el botón grande al encender fuerza el modo directo en ese encendido.
 //   7. Ahorro de batería: pantalla atenuada que se apaga sola a los 20 s (un toque al botón la enciende,
 //      sin tocar la grabación), procesador a 80 MHz y, con router, WiFi en reposo entre paquetes
-//      mientras no graba.
+//      mientras no graba. Durante la grabación el WiFi queda siempre despierto: el ahorro nunca toca
+//      el muestreo, el envío ni el respaldo.
+//   8. Versión 2.1: pantalla con más información (PC conectado, señal, batería y carga, temperatura,
+//      respaldos guardados) y aviso del PC (/aviso) cuando la sesión quedó guardada y verificada en el PC
+//      y el respaldo se borró de la memoria.
 //
 // Arduino IDE: paquete "esp32" de Espressif; para los Stick, además la biblioteca M5Unified.
 // Esquema de particiones: elegir uno con espacio para archivos (por ejemplo "8M with spiffs").
@@ -49,7 +53,7 @@ const char*    CLAVE_EXISTENTE = "";
 const uint16_t PUERTO_DATOS  = 5005;
 const uint16_t PUERTO_CONTROL = 8080;
 const int      POR_PAQUETE   = 10;
-const char*    VERSION       = "2.0";
+const char*    VERSION       = "2.1";
 const uint32_t CPU_MHZ       = 80;               // 80 MHz basta para 100 Hz + WiFi y gasta menos que 240
 const uint8_t  BRILLO        = 60;               // 0 a 255
 const uint32_t PANTALLA_MS   = 20000;            // la pantalla se apaga sola después de esto
@@ -79,6 +83,12 @@ uint32_t reiniciarEn = 0;
 volatile bool     grabando = false;
 volatile uint32_t secuenciaActual = 0;
 volatile int      bateria = -1;
+volatile bool     cargando = false;
+volatile float    temperatura = NAN;  // °C del chip de la IMU (sube con el WiFi, el procesador y la carga)
+int      nArchivos = 0;               // respaldos .bin guardados en la memoria
+String   aviso = "";                  // último aviso del PC (por ejemplo, sesión guardada y verificada)
+bool     avisoOk = true;
+uint32_t avisoHora = 0;
 volatile uint32_t descartados = 0;    // paquetes que no cupieron en la cola
 String   sesion = "";
 File     archivo;
@@ -153,6 +163,9 @@ void tareaMuestreo(void*) {
     if (millis() - ultimaBateria > 2000) {   // mismo hilo que la IMU: evita choques en el bus I2C
       ultimaBateria = millis();
       bateria = M5.Power.getBatteryLevel();
+      cargando = ((int)M5.Power.isCharging() == 1);   // bool en M5Unified nuevo, enum (1 = cargando) en el antiguo
+      float tc;
+      if (M5.Imu.getTemp(&tc)) temperatura = tc;
     }
 #endif
   }
@@ -201,6 +214,17 @@ void enviar(const uint8_t* datos, size_t n) {
 }
 
 // ---------------------------------------------------------------- control por HTTP
+void contarArchivos() {
+  int n = 0;
+  File raiz = LittleFS.open("/");
+  File f = raiz.openNextFile();
+  while (f) {
+    if (String(f.name()).endsWith(".bin")) n++;
+    f = raiz.openNextFile();
+  }
+  nArchivos = n;
+}
+
 String limpiar(String s) {
   String r;
   for (char c : s) if (isalnum(c) || c == '_' || c == '-') r += c;
@@ -224,6 +248,9 @@ String estadoJson() {
   j += "\"descartados\":" + String(descartados) + ",";
   j += "\"bateria\":" + String(bateria) + ",";
   j += "\"libre_kb\":" + String(libre / 1024) + ",";
+  j += "\"archivos\":" + String(nArchivos) + ",";
+  j += "\"cargando\":" + String(cargando ? "true" : "false") + ",";
+  j += "\"temp_c\":" + (isnan(temperatura) ? String("null") : String(temperatura, 1)) + ",";
   j += "\"modo_red\":\"" + String(WiFi.getMode() == WIFI_STA ? "router" : "directo") + "\",";
   j += "\"red\":\"" + String(WiFi.getMode() == WIFI_STA ? WiFi.SSID() : String(RED_WIFI)) + "\",";
   j += "\"red_guardada\":\"" + redRouter + "\",";
@@ -269,6 +296,8 @@ void iniciarGrabacion(String nombre) {
   memoriaLlena = false;
   grabando = (bool)archivo;
   if (grabando) marcarGrabando(true);
+  aviso = "";
+  contarArchivos();
   ajustarReposoWifi();
   despertarPantalla(5000);
 }
@@ -279,6 +308,7 @@ void detenerGrabacion() {
   archivo.flush();
   archivo.close();
   marcarGrabando(false);
+  contarArchivos();
   ajustarReposoWifi();
   despertarPantalla(memoriaLlena ? 60000 : 5000);
 }
@@ -368,7 +398,16 @@ void configurarServidor() {
     String n = servidor.arg("n");
     if (grabando && n == sesion + ".bin") { responder(409, "{\"error\":\"grabando\"}"); return; }
     bool ok = LittleFS.remove("/" + n);
+    contarArchivos();
     responder(ok ? 200 : 404, ok ? "{\"ok\":true}" : "{\"error\":\"no existe\"}");
+  });
+  servidor.on("/aviso", [] {                  // el PC avisa, por ejemplo, que la sesión quedó guardada
+    aviso = servidor.arg("txt");
+    if (aviso.length() > 60) aviso = aviso.substring(0, 60);
+    avisoOk = servidor.arg("ok") != "0";
+    avisoHora = millis();
+    despertarPantalla(10000);
+    responder(200, "{\"ok\":true}");
   });
   servidor.onNotFound([] { responder(404, "{\"error\":\"ruta desconocida\"}"); });
   servidor.begin();
@@ -467,26 +506,68 @@ void mostrarPantalla() {
 #ifdef EQUIPO_M5STICK
   if (!pantallaEncendida) return;
   auto& d = M5.Display;
+  int W = d.width();
   d.startWrite();
-  d.fillScreen(grabando ? TFT_RED : TFT_BLACK);
-  d.setTextColor(TFT_WHITE);
-  d.setCursor(4, 4);
+  d.fillScreen(TFT_BLACK);
+  // barra de estado: verde listo, rojo grabando, naranjo memoria llena
+  uint16_t fondo = grabando ? TFT_RED : (memoriaLlena ? TFT_ORANGE : 0x0320);
+  d.fillRect(0, 0, W, 24, fondo);
+  d.setTextColor(TFT_WHITE, fondo);
   d.setTextSize(2);
-  d.println(grabando ? (retomado ? "GRABANDO*" : "GRABANDO") : (memoriaLlena ? "MEMORIA LLENA" : "LISTO"));
+  d.setCursor(4, 4);
+  d.print(grabando ? (retomado ? "GRABANDO*" : "GRABANDO") : (memoriaLlena ? "MEM. LLENA" : "LISTO"));
+  // batería arriba a la derecha
   d.setTextSize(1);
-  d.println();
+  String bat = (bateria >= 0 ? String((int)bateria) + "%" : String("--")) + (cargando ? " +" : "");
+  d.setCursor(W - 6 * bat.length() - 4, 9);
+  d.print(bat);
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  int y = 28;
   if (grabando) {
-    d.printf("%s\n%.0f s  %u kB\n", sesion.c_str(), (millis() - inicioGrabacion) / 1000.0, bytesGrabados / 1024);
+    uint32_t s = (millis() - inicioGrabacion) / 1000;
+    d.setCursor(4, y); d.print(sesion);
+    y += 10;
+    d.setTextSize(3);
+    d.setCursor(4, y); d.printf("%02u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+    d.setTextSize(1);
+    d.setCursor(110, y + 6); d.printf("%u kB", (unsigned)(bytesGrabados / 1024));
+    y += 28;
   }
-  if (WiFi.getMode() == WIFI_STA) d.printf("Router: %s (%d dBm)\n", WiFi.SSID().c_str(), (int)WiFi.RSSI());
-  else d.printf("Directo: red %s\n", RED_WIFI);
-  d.printf("IP: %s\n", miIP().toString().c_str());
   int ns = nSuscriptores();
-  if (ns > 0) d.printf("Envio directo a %d equipo(s)\n", ns);
-  else d.println("Sin PC: difusion");
-  d.printf("Bateria: %d %%\n", (int)bateria);
+  d.setCursor(4, y);
+  d.setTextColor(ns > 0 ? TFT_GREEN : TFT_YELLOW, TFT_BLACK);
+  if (ns > 0) d.printf("PC conectado (%d)", ns); else d.print("Sin PC: datos a toda la red");
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  y += 10;
+  d.setCursor(4, y);
+  if (WiFi.getMode() == WIFI_STA) d.printf("Router %s %d dBm", WiFi.SSID().c_str(), (int)WiFi.RSSI());
+  else d.printf("Directo: red %s", RED_WIFI);
+  y += 10;
+  d.setCursor(4, y); d.printf("IP %s", miIP().toString().c_str());
+  y += 10;
   size_t libre = LittleFS.totalBytes() - LittleFS.usedBytes();
-  d.printf("Memoria libre: %u kB (~%u min)\n", (unsigned)(libre / 1024), (unsigned)(libre / 1640 / 60));
+  d.setCursor(4, y);
+  d.setTextColor(nArchivos > 0 && !grabando ? TFT_YELLOW : TFT_WHITE, TFT_BLACK);
+  d.printf("Respaldos: %d  libre ~%u min", nArchivos, (unsigned)(libre / 1640 / 60));
+  d.setTextColor(TFT_WHITE, TFT_BLACK);
+  y += 10;
+  if (!isnan(temperatura) && y < d.height() - 10) {
+    d.setCursor(4, y);
+    d.setTextColor(temperatura > 50 ? TFT_ORANGE : TFT_WHITE, TFT_BLACK);
+    d.printf("Temp %.0f C", (double)temperatura);
+    if (cargando && grabando) d.print("  (cargando: mas calor)");
+    d.setTextColor(TFT_WHITE, TFT_BLACK);
+    y += 10;
+  }
+  // aviso del PC (se muestra hasta la próxima grabación)
+  if (aviso.length() > 0 && !grabando) {
+    int h = 14;
+    uint16_t c = avisoOk ? 0x0320 : TFT_ORANGE;
+    d.fillRect(0, d.height() - h, W, h, c);
+    d.setTextColor(TFT_WHITE, c);
+    d.setCursor(4, d.height() - h + 3);
+    d.print(aviso);
+  }
   d.endWrite();
 #endif
 }
@@ -521,6 +602,7 @@ void setup() {
   if (!LittleFS.begin(true)) Serial.println("No se pudo montar LittleFS");
   leerRedGuardada();
   retomarSiCorresponde();
+  contarArchivos();
   setCpuFrequencyMhz(CPU_MHZ);       // antes del WiFi; 80 MHz es el mínimo con el que el WiFi funciona
   iniciarRed();
   ajustarReposoWifi();
