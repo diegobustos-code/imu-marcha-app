@@ -134,3 +134,24 @@ def test_celular_en_modo_remoto_y_descartar(tmp_path):
     finally:
         rx.activo = False
         sim.detener()
+
+
+def test_detener_para_la_imu_antes_de_descargar(tmp_path, monkeypatch):
+    """Al detener, la IMU deja de grabar de inmediato, antes de las descargas (videos y respaldos)."""
+    sim, rx = preparar(tmp_path)
+    estado_al_descargar = []
+    original = RG.finalizar
+
+    def finalizar_espia(*a, **k):
+        estado_al_descargar.append(sim.grabando)       # cómo está la IMU cuando empiezan las descargas
+        return original(*a, **k)
+    monkeypatch.setattr(RG, "finalizar", finalizar_espia)
+    try:
+        reg = Registro(rx.lista(), tmp_path / "d", "P01", "normal", 1)
+        reg.iniciar()
+        time.sleep(3)
+        reg.detener()
+    finally:
+        rx.activo = False
+        sim.detener()
+    assert estado_al_descargar == [False]

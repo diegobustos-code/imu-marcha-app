@@ -1055,13 +1055,24 @@ class Registro:
 
     def detener(self, progreso=lambda txt: None):
         fin = datetime.now()
-        # las cámaras se detienen de inmediato (la descarga del video viene después)
-        for info in self.infos:
-            if info.get("tipo") == "camara":
-                try:
+        # Todos los equipos paran a la vez y de inmediato: las cámaras y también las IMU. Antes la IMU recibía
+        # /fin recién después de bajar y verificar el video, y seguía grabando (y en GRABANDO) varios segundos.
+        # Las descargas vienen después, en finalizar().
+        def parar(info):
+            try:
+                if info.get("tipo") == "camara":
                     pedir_reintentando(info["ip"], "/camara/fin", intentos=2, timeout=3)
-                except Exception:  # noqa: BLE001
-                    pass
+                elif info.get("control"):
+                    est = pedir_reintentando(info["ip"], "/estado", intentos=2, timeout=2)
+                    if est.get("grabando") and est.get("sesion") == self.sesion:
+                        pedir_reintentando(info["ip"], "/fin", intentos=2, timeout=3)
+            except Exception:  # noqa: BLE001
+                pass            # finalizar() vuelve a intentar /fin y avisa si no responde
+        hilos = [threading.Thread(target=parar, args=(info,), daemon=True) for info in self.infos]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join(timeout=8)
         for eq in self.equipos:
             with eq.lock:
                 eq.grabando = False
