@@ -1,5 +1,6 @@
 """Botón de la IMU (firmware 2.2): mantenerlo apretado inicia y detiene el registro desde el PC, sin
 ventanas. Se prueba con la interfaz sin pantalla y el simulador."""
+import json
 import os
 import time
 
@@ -17,6 +18,7 @@ def test_boton_inicia_y_detiene(tmp_path):
     reg = w.p_reg
     reg.ed_base.setText(str(tmp_path / "d"))
     reg.cb_tipo.setCurrentIndex(1)                       # prueba
+    reg.cb_cond.setCurrentText("tug")                    # TUG: 3 m y parte sentado
     sim = SimuladorEquipo(frecuencia=1.9, carpeta=tmp_path / "imu").iniciar()
 
     def esperar(seg, cond):
@@ -40,6 +42,8 @@ def test_boton_inicia_y_detiene(tmp_path):
         assert "Todo OK" in reg.lbl_ok.text()
         assert esperar(5, lambda: sim.pitidos == ["inicio", "ok"]), sim.pitidos
         assert (tmp_path / "d" / "_pruebas").exists()
+        meta = json.loads(next((tmp_path / "d" / "_pruebas").rglob("sesion.json")).read_text(encoding="utf-8"))
+        assert meta["largo_m"] == 3.0 and meta["inicio_posicion"] == "sentado" and meta["condicion"] == "tug", meta
     finally:
         sim.detener()
         w.rx.activo = False

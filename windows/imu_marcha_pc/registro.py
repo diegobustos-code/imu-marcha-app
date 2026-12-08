@@ -955,7 +955,9 @@ class Registro:
     puede bajar queda en pendientes.json para descargarlo cuando el equipo vuelva."""
 
     def __init__(self, equipos, base, participante, condicion, repeticion, notas="", tipo="estudio", liberar=True,
-                 pitidos=False):
+                 pitidos=False, largo_m=None, inicio_posicion="de_pie"):
+        self.largo_m = largo_m
+        self.inicio_posicion = inicio_posicion
         self.equipos = equipos
         self.tipo = tipo
         self.liberar = liberar
@@ -975,7 +977,8 @@ class Registro:
         return {"sesion": self.sesion, "participante": self.participante, "condicion": self.condicion,
                 "repeticion": self.repeticion, "notas": self.notas, "base": str(self.base),
                 "inicio": self.inicio.isoformat(timespec="seconds"), "fs_hz": P.FS,
-                "tipo": self.tipo, "liberar": self.liberar, "pitidos": self.pitidos}
+                "tipo": self.tipo, "liberar": self.liberar, "pitidos": self.pitidos,
+                "largo_m": self.largo_m, "inicio_posicion": self.inicio_posicion}
 
     def iniciar(self):
         self.carpeta.mkdir(parents=True, exist_ok=True)

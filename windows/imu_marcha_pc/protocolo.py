@@ -12,6 +12,17 @@ import pandas as pd
 PUERTO_DATOS = 5005
 PUERTO_CONTROL = 8080
 FS = 100
+
+# Recorrido de cada prueba: el TUG y la marcha de 4 m del SPPB tienen distancia fija; las caminatas usan el
+# largo del pasillo que se tenga (en casa, 5 a 8 m). Los conos van a 1 m de cada extremo para girar.
+DISTANCIA_FIJA_M = {"tug": 3.0, "sppb_marcha_4m": 4.0}
+PARTE_SENTADO = {"tug", "5xsts"}          # parten sentados en una silla: se paran al pitido
+VELOCIDAD_REF_MS = 1.2                    # solo para estimar cuánto dura cada tramo recto
+
+
+def duracion_tramo_s(largo_m, velocidad=VELOCIDAD_REF_MS):
+    """Segundos de tramo recto por pasada de ida, descontando 1 m de giro en cada extremo."""
+    return max(largo_m - 2.0, 0.0) / velocidad
 POR_PAQUETE = 10
 FORMATO = "<I" + "I6h" * POR_PAQUETE
 BYTES = struct.calcsize(FORMATO)          # 164

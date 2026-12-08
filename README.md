@@ -108,6 +108,23 @@ Como nadie está frente al PC, la app no abre ventanas: si un equipo no está li
 naranja «PC: equipos no listos»; si la sesión ya existe, sube la repetición hasta una libre. Dos pedidos con menos
 de 3 s de diferencia cuentan como uno. Se desactiva con la casilla «Iniciar y detener con el botón de la IMU».
 
+## Pruebas sin ayudante: pitidos, largo del recorrido y posición al partir (firmware 2.4)
+
+Pensado para hacer las pruebas solo, con la IMU ya puesta en la espalda:
+
+- **Pitidos** (M5StickS3 y Plus2, casilla «Pitar en la IMU al iniciar…»). Mantienes apretado 1 s el botón de la IMU;
+  cuando la IMU, el PC y las cámaras ya están grabando, la IMU da **un pitido largo**: es la señal para partir. Si
+  algo no partió (por ejemplo, una cámara), da **tres pitidos graves** y muestra qué revisar. Al detener, **dos
+  pitidos cortos** si quedó todo OK o tres graves si hay que mirar el PC. Sin PC, el botón también pita al iniciar y
+  al detener el respaldo local.
+- **Largo del recorrido.** En la app de Windows (y en la pestaña Receptor de la app Android, cuando no hay PC) se
+  indica el largo del pasillo que tengas; en casa, 5 a 8 m. El TUG usa 3 m y la marcha del SPPB 4 m, que se ponen
+  solos al elegir esa condición. Queda en `sesion.json` (`largo_m`) o, en Android, en un `.json` junto al CSV. La
+  app avisa en rojo si con ese largo cada tramo recto dura menos de los 6 s que pide el análisis.
+- **Posición al partir.** Las caminatas parten de pie; el TUG y el 5xSTS, sentado en una silla con apoyabrazos
+  (al pitido largo se para, camina hasta el cono, gira, vuelve y se sienta). Se elige solo con la condición y se
+  puede cambiar. Si parte sentado, la marca de sincronización (salto) se hace de pie, antes de sentarse.
+
 ## Memoria de los equipos y aviso de «todo OK»
 
 Al detener, el PC baja el respaldo de cada IMU y el video de cada celular y comprueba que la copia tenga el

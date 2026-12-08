@@ -77,6 +77,10 @@ class MainActivity : Activity() {
     private lateinit var edSegundos: EditText
     private lateinit var chkGuardar: CheckBox
     private lateinit var spEje: Spinner
+    private lateinit var edLargo: EditText
+    private lateinit var spInicio: Spinner
+    private var csvNombre = ""
+    private var receptorInicio = ""
     private lateinit var grafico: Grafico
     private var csvUri: Uri? = null
     private var csvWriter: BufferedWriter? = null
@@ -398,6 +402,23 @@ class MainActivity : Activity() {
         edSegundos = EditText(this).apply { setText("0"); inputType = InputType.TYPE_CLASS_NUMBER; minEms = 3 }
         fila.addView(edSegundos)
         ll.addView(fila)
+        val preferencias = getSharedPreferences("receptor", MODE_PRIVATE)
+        val fila2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fila2.addView(parrafo("Largo del recorrido (m): ", 13f))
+        edLargo = EditText(this).apply {
+            setText(preferencias.getString("largo", "8"))
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL; minEms = 3
+        }
+        fila2.addView(edLargo)
+        fila2.addView(parrafo("   Parte: ", 13f))
+        spInicio = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("de pie", "sentado (TUG o 5xSTS)"))
+        }
+        fila2.addView(spInicio)
+        ll.addView(fila2)
+        ll.addView(parrafo("En casa, el largo del pasillo que tengas (5 a 8 m); el TUG usa 3 m. Se guarda junto al CSV, " +
+            "en un archivo .json con el mismo nombre.", 12f))
         chkGuardar = CheckBox(this).apply { text = "Guardar CSV"; isChecked = true }
         ll.addView(chkGuardar)
         btnReceptor = Button(this).apply { text = "Iniciar receptor"; isAllCaps = false; setOnClickListener { alternarReceptor() } }
@@ -421,6 +442,9 @@ class MainActivity : Activity() {
         var nombre = edArchivo.text.toString().trim().ifEmpty { nombrePorDefecto() }
         if (!nombre.endsWith(".csv")) nombre += ".csv"
         segundosLimite = edSegundos.text.toString().toDoubleOrNull() ?: 0.0
+        getSharedPreferences("receptor", MODE_PRIVATE).edit().putString("largo", edLargo.text.toString()).apply()
+        csvNombre = nombre
+        receptorInicio = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).format(Date())
         csvUri = null; csvWriter = null
         if (chkGuardar.isChecked) {
             try {
@@ -465,7 +489,8 @@ class MainActivity : Activity() {
                 contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
                 ultimoArchivo = uri
                 btnCompartir.isEnabled = true
-                aviso = "\nArchivo guardado en Descargas/IMU_Marcha."
+                guardarDatosRecorrido(r)
+                aviso = "\nArchivo guardado en Descargas/IMU_Marcha (con su .json de recorrido)."
             }
         } catch (e: Exception) {
             aviso = "\nError al cerrar el CSV: ${e.message}"
@@ -475,6 +500,30 @@ class MainActivity : Activity() {
         txtReceptor.text = estadoReceptor(r) + "\nDetenido." + aviso
         edArchivo.setText(nombrePorDefecto())
         mantenerPantalla()
+    }
+
+    /** Largo del recorrido y posición al partir, en un .json con el mismo nombre del CSV. */
+    private fun guardarDatosRecorrido(r: Receptor) {
+        try {
+            val largo = edLargo.text.toString().replace(',', '.').toDoubleOrNull()
+            val j = org.json.JSONObject()
+                .put("archivo", csvNombre)
+                .put("inicio", receptorInicio)
+                .put("largo_m", largo ?: org.json.JSONObject.NULL)
+                .put("inicio_posicion", if (spInicio.selectedItemPosition == 1) "sentado" else "de_pie")
+                .put("eje_vertical", Receptor.EJES[spEje.selectedItemPosition])
+                .put("muestras", r.muestras)
+                .put("perdidos", r.perdidos)
+                .put("reinicios", r.reinicios)
+            val valores = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, csvNombre.removeSuffix(".csv") + ".json")
+                put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                put(MediaStore.Downloads.RELATIVE_PATH, "Download/IMU_Marcha")
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores) ?: return
+            contentResolver.openOutputStream(uri)?.use { it.write(j.toString(2).toByteArray(Charsets.UTF_8)) }
+        } catch (_: Exception) {
+        }
     }
 
     private fun estadoReceptor(r: Receptor): String {

@@ -172,6 +172,23 @@ class PestanaRegistro(QtWidgets.QWidget):
         f.addRow("Tipo de registro:", self.cb_tipo)
         self.cb_cond = QtWidgets.QComboBox(); self.cb_cond.addItems(CONDICIONES)
         f.addRow("Condición:", self.cb_cond)
+        self.sp_largo = QtWidgets.QDoubleSpinBox(); self.sp_largo.setRange(2.0, 40.0); self.sp_largo.setSingleStep(0.5)
+        self.sp_largo.setDecimals(1); self.sp_largo.setSuffix(" m")
+        self.sp_largo.setValue(float(cfg.value("largo", 8.0)))
+        self.sp_largo.setToolTip("Largo del recorrido. En las caminatas es el largo del pasillo que tengas (en casa, "
+                                 "5 a 8 m); el TUG usa 3 m y la marcha del SPPB 4 m. Queda guardado en sesion.json.")
+        self.cb_inicio = QtWidgets.QComboBox()
+        self.cb_inicio.addItem("De pie", "de_pie")
+        self.cb_inicio.addItem("Sentado (se para, camina, gira, vuelve y se sienta)", "sentado")
+        self.cb_inicio.setToolTip("Posición al partir. El TUG y el 5xSTS parten sentados en una silla con apoyabrazos; "
+                                  "las caminatas parten de pie.")
+        self.lbl_recorrido = QtWidgets.QLabel(); self.lbl_recorrido.setWordWrap(True)
+        f.addRow("Largo del recorrido:", self.sp_largo)
+        f.addRow("Posición al partir:", self.cb_inicio)
+        f.addRow("", self.lbl_recorrido)
+        self.sp_largo.valueChanged.connect(self.actualizar_recorrido)
+        self.cb_inicio.currentIndexChanged.connect(self.actualizar_recorrido)
+        self.cb_cond.currentIndexChanged.connect(self.condicion_cambiada)
         self.sp_rep = QtWidgets.QSpinBox(); self.sp_rep.setRange(1, 20)
         f.addRow("Repetición:", self.sp_rep)
         self.ed_notas = QtWidgets.QLineEdit()
@@ -191,6 +208,7 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.cb_tipo.currentIndexChanged.connect(self.actualizar_nombre)
         self.sp_rep.valueChanged.connect(self.actualizar_nombre)
         izq.addWidget(datos)
+        self.condicion_cambiada()
 
         self.btn = QtWidgets.QPushButton(E.icono("registro", "white"), "  Iniciar registro")
         self.btn.setObjectName("principal")
@@ -269,6 +287,40 @@ class PestanaRegistro(QtWidgets.QWidget):
 
     def tipo(self):
         return self.cb_tipo.currentData() or "estudio"
+
+    def condicion_cambiada(self):
+        """El TUG y el SPPB tienen distancia fija y el TUG y el 5xSTS parten sentados; se puede cambiar a mano."""
+        c = self.cb_cond.currentText()
+        self.sp_largo.blockSignals(True)
+        self.sp_largo.setValue(P.DISTANCIA_FIJA_M.get(c, float(configuracion().value("largo", 8.0))))
+        self.sp_largo.blockSignals(False)
+        self.cb_inicio.setCurrentIndex(1 if c in P.PARTE_SENTADO else 0)
+        self.actualizar_recorrido()
+
+    def actualizar_recorrido(self):
+        c = self.cb_cond.currentText()
+        largo = self.sp_largo.value()
+        if c not in P.DISTANCIA_FIJA_M:
+            configuracion().setValue("largo", largo)          # se recuerda el largo del pasillo
+        sinc = " Haz la marca de sincronización (salto) de pie, antes de sentarte."
+        if c == "5xsts":
+            txt, color = "Parte sentado, brazos cruzados: al pitido largo se para y se sienta 5 veces lo más rápido "\
+                         "que pueda." + sinc, ""
+        elif c == "sppb_marcha_4m":
+            txt, color = f"Marcha de {largo:g} m del SPPB: se cronometra; no se usa para la frecuencia.", ""
+        elif self.cb_inicio.currentData() == "sentado":
+            txt = (f"Parte sentado: al pitido largo se para, camina {largo:g} m hasta el cono, gira, vuelve y se "
+                   "sienta." + sinc)
+            color = ""
+        else:
+            d = P.duracion_tramo_s(largo)
+            txt = (f"Con {largo:g} m, cada tramo recto dura unos {d:.0f} s a paso normal; el análisis pide al menos "
+                   f"{A.MIN_DURACION_S} s por tramo.")
+            color = f"color:{E.ROJO};" if d < A.MIN_DURACION_S and c not in P.DISTANCIA_FIJA_M else ""
+            if color:
+                txt += " Camina más lento o usa un pasillo más largo para que los tramos sirvan."
+        self.lbl_recorrido.setText(txt)
+        self.lbl_recorrido.setStyleSheet(color)
 
     def actualizar_nombre(self):
         s = nombre_sesion(self.ed_part.text(), self.cb_cond.currentText(), self.sp_rep.value())
@@ -592,7 +644,8 @@ class PestanaRegistro(QtWidgets.QWidget):
             try:
                 self.registro = Registro(eqs, self.ed_base.text(), self.ed_part.text(), self.cb_cond.currentText(),
                                          self.sp_rep.value(), self.ed_notas.text(), tipo=self.tipo(),
-                                         liberar=self.chk_liberar.isChecked(), pitidos=self.chk_pitidos.isChecked())
+                                         liberar=self.chk_liberar.isChecked(), pitidos=self.chk_pitidos.isChecked(),
+                                         largo_m=self.sp_largo.value(), inicio_posicion=self.cb_inicio.currentData())
                 self.registro.iniciar()
                 threading.Thread(target=self.registro.avisar_inicio, daemon=True).start()
             except Exception as e:
@@ -608,7 +661,8 @@ class PestanaRegistro(QtWidgets.QWidget):
             for m in self.registro.mensajes:
                 self.escribir(m)
             self.escribir(("PRUEBA (no entra al estudio) · " if self.tipo() == "prueba" else "") +
-                          f"Registro iniciado: {self.registro.sesion} con {', '.join(e.nombre for e in eqs)}. "
+                          f"Registro iniciado: {self.registro.sesion} con {', '.join(e.nombre for e in eqs)} "
+                          f"({self.sp_largo.value():g} m, parte {'sentado' if self.cb_inicio.currentData() == 'sentado' else 'de pie'}). "
                           "Recuerda la marca de sincronización (un salto, o 5 s de pie quieto en adultos mayores).")
             self.btn_descartar.setEnabled(True)
             self.btn_descartar.setText(" Descartar")
