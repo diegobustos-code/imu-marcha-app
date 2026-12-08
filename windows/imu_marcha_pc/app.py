@@ -1448,7 +1448,15 @@ class PestanaConcordancia(QtWidgets.QWidget):
         super().__init__()
         self.reg = pestana_registro
         izq = QtWidgets.QVBoxLayout()
-        b = QtWidgets.QPushButton(E.icono("actualizar"), " Actualizar con resultados_etapa2.csv"); b.clicked.connect(self.actualizar)
+        self.cb_fuente = QtWidgets.QComboBox()
+        self.cb_fuente.addItem("Estudio (resultados_etapa2.csv)", "estudio")
+        self.cb_fuente.addItem("Pruebas (_pruebas/resultados_pruebas.csv)", "prueba")
+        self.cb_fuente.setToolTip("Las sesiones grabadas como «Prueba de caminata» se guardan aparte y no se mezclan "
+                                  "con el estudio; aquí puedes ver la concordancia de cualquiera de los dos.")
+        self.cb_fuente.setCurrentIndex(1 if self.reg.tipo() == "prueba" else 0)   # parte con el tipo que se está grabando
+        self.cb_fuente.currentIndexChanged.connect(self.actualizar)
+        izq.addWidget(self.cb_fuente)
+        b = QtWidgets.QPushButton(E.icono("actualizar"), " Actualizar"); b.clicked.connect(self.actualizar)
         izq.addWidget(b)
         self.chk_validas = QtWidgets.QCheckBox("Usar solo pasadas válidas"); self.chk_validas.setChecked(True)
         self.chk_validas.toggled.connect(self.actualizar)
@@ -1463,11 +1471,19 @@ class PestanaConcordancia(QtWidgets.QWidget):
         raiz.addWidget(wi); raiz.addWidget(self.g, 1)
         self.resumen = ""
 
+    def ruta_resultados(self):
+        base = Path(self.reg.ed_base.text())
+        if self.cb_fuente.currentData() == "prueba":
+            return base / RG.CARPETA_PRUEBAS / "resultados_pruebas.csv"
+        return base / "resultados_etapa2.csv"
+
     def actualizar(self):
-        ruta = Path(self.reg.ed_base.text()) / "resultados_etapa2.csv"
+        ruta = self.ruta_resultados()
         self.g.clear()
         if not ruta.exists():
-            self.txt.setHtml("Todavía no hay resultados. Procesa al menos dos sesiones en la pestaña anterior.")
+            otra = "pruebas" if self.cb_fuente.currentData() == "estudio" else "estudio"
+            self.txt.setHtml(f"Todavía no hay resultados en <i>{ruta.name}</i>. Procesa al menos dos sesiones en la "
+                             f"pestaña anterior. Si grabaste como «{otra}», elige esa opción arriba.")
             return
         t = pd.read_csv(ruta)
         if self.chk_validas.isChecked() and "valida" in t:
@@ -1479,7 +1495,8 @@ class PestanaConcordancia(QtWidgets.QWidget):
         r = A.evaluar_criterios(t)
         c = A.CRITERIOS
         ok = lambda x: "<span style='color:#1a7f37'>cumple</span>" if x else "<span style='color:#B00'>no cumple</span>"
-        html = (f"<h3>Concordancia cámara–IMU (n = {r['n']})</h3>"
+        titulo = "PRUEBAS (no entran al estudio) · " if self.cb_fuente.currentData() == "prueba" else ""
+        html = (f"<h3>{titulo}Concordancia cámara–IMU (n = {r['n']})</h3>"
                 f"<p>Sesgo: <b>{r['sesgo_hz']:+.3f} Hz</b> (criterio ±{c['sesgo_max_hz']}) → {ok(r['cumple_sesgo'])}<br>"
                 f"Límites de acuerdo: <b>{r['loa_inf_hz']:+.3f} a {r['loa_sup_hz']:+.3f} Hz</b> (criterio ±{c['loa_max_hz']}) → {ok(r['cumple_loa'])}<br>"
                 f"ICC(A,1) global: <b>{r['icc_global']:.3f}</b> (criterio ≥ {c['icc_min_global']}) → {ok(r['cumple_icc_global'])}<br>"
@@ -1510,7 +1527,7 @@ class PestanaConcordancia(QtWidgets.QWidget):
             self.g.addItem(pg.InfiniteLine(pos=y, angle=0, pen=pg.mkPen("#B00", style=QtCore.Qt.DotLine)))
 
     def exportar(self):
-        base = Path(self.reg.ed_base.text())
+        base = self.ruta_resultados().parent
         try:
             from pyqtgraph.exporters import ImageExporter
             ImageExporter(self.g.plotItem).export(str(base / "bland_altman.png"))
