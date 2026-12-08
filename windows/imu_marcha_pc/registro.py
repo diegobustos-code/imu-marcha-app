@@ -491,6 +491,15 @@ def respaldo_local(carpeta, etiqueta):
 
 
 # ---------------------------------------------------------------- armado de los archivos de un equipo
+def muestras_saturadas(df):
+    """Muestras con algún eje en el tope del formato (±4 g o ±500 °/s): el firmware recorta ahí."""
+    if not len(df):
+        return 0
+    acc = df[["ax_g", "ay_g", "az_g"]].abs().to_numpy() >= 32767 / P.ESC_ACC
+    giro = df[["gx_dps", "gy_dps", "gz_dps"]].abs().to_numpy() >= 32767 / P.ESC_GIRO
+    return int((acc.any(axis=1) | giro.any(axis=1)).sum())
+
+
 def armar_equipo(carpeta, info, vivos, tramos_resp):
     """Une lo recibido en vivo con el respaldo, tramo por tramo (un tramo por cada encendido del equipo),
     y escribe imu_<equipo>.csv y paquetes_<equipo>.csv. Devuelve el resumen para sesion.json."""
@@ -547,6 +556,7 @@ def armar_equipo(carpeta, info, vivos, tramos_resp):
         "recuperados_del_respaldo": recuperados, "faltantes_final": max(faltantes, 0),
         "muestras": int(len(df)), "duracion_s": round(float(df["t_s"].iloc[-1]), 2) if len(df) else 0.0,
         "reinicios": reinicios, "con_respaldo": bool(tramos_resp), "tramos_respaldo": len(tramos_resp),
+        "muestras_saturadas": muestras_saturadas(df),
         "reloj": reloj, "reloj_por_tramo": relojes if len(relojes) > 1 else None,
     }
 
@@ -813,6 +823,11 @@ def veredicto(meta):
             problemas.append(f"{e['equipo']}: no se guardaron datos")
         elif e.get("faltantes_final"):
             problemas.append(f"{e['equipo']}: faltan {e['faltantes_final']} paquetes")
+        if e.get("muestras") and e.get("reinicios"):
+            # Los tramos se unen seguidos: los segundos que tardó en volver a encender no quedan medidos
+            # y el tiempo después del reinicio queda corrido. El plan dice que esa pasada se repite.
+            problemas.append(f"{e['equipo']}: se reinició durante el registro ({e['reinicios']} vez/veces); "
+                             "el tiempo del reinicio no queda medido, repita la pasada")
     for v in meta.get("videos", []):
         if not v.get("con_video"):
             problemas.append(f"{v['equipo']}: el video no se descargó")

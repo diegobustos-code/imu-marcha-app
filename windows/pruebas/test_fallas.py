@@ -2,6 +2,8 @@
 equipo mientras graba. En los tres casos la sesión debe terminar sin muestras faltantes."""
 import json
 import time
+import urllib.error
+import urllib.request
 
 import numpy as np
 import pandas as pd
@@ -87,7 +89,16 @@ def test_reinicio_del_equipo(tmp_path):
         reg.iniciar()
         time.sleep(7)
         sim.reiniciar()                             # el equipo se reinicia mientras graba
-        time.sleep(6)
+        time.sleep(2)
+        # el archivo que se está escribiendo (_cont1) no se puede leer ni borrar mientras graba
+        for ruta in ("/archivo", "/borrar"):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{sim.puerto_control}{ruta}?n={sim.sesion}_cont1.bin", timeout=3)
+                codigo = 200
+            except urllib.error.HTTPError as err:
+                codigo = err.code
+            assert codigo == 409, (ruta, codigo)
+        time.sleep(4)
         meta = reg.detener()
     finally:
         rx.activo = False
@@ -96,6 +107,8 @@ def test_reinicio_del_equipo(tmp_path):
     assert e["tramos_respaldo"] == 2
     assert (reg.carpeta / "respaldo_Simulador_cont1.bin").exists()
     assert set(df.columns) == {"t_s", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps"}
+    ok, problemas = RG.veredicto(meta)              # el plan pide repetir la pasada si la IMU se reinicia
+    assert not ok and any("reinició" in p for p in problemas), problemas
 
 
 def test_celular_en_modo_remoto_y_descartar(tmp_path):

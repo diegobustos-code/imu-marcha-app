@@ -117,6 +117,13 @@ pendiente. La app muestra una franja verde **Todo OK** (sesión completa, sin pa
 y memoria liberada) o una ámbar con lo que hay que revisar, y lo mismo queda en `sesion.json` (`todo_ok`,
 `problemas`). La copia `respaldo_<equipo>.bin` se conserva siempre en la carpeta de la sesión.
 
+Si una IMU se reinició durante el registro, la franja queda ámbar aunque no falten paquetes: los tramos se
+unen seguidos y los segundos que tardó en volver a encender no quedan medidos, así que esa pasada se repite
+(como dice el plan de la Etapa 2). Desde el firmware 2.3, el archivo que la IMU está escribiendo, también el de
+continuación `<sesión>_contN.bin`, no se puede bajar ni borrar mientras graba. El resumen de cada equipo indica
+además cuántas muestras quedaron en el tope del formato (±4 g o ±500 °/s), para revisar en la prueba de banco
+si el sensor se satura, por ejemplo al sentarse en el 5xSTS.
+
 **Recuperar respaldos…** muestra lo que quedó en la memoria de las IMU. Lo que no tiene sesión (por ejemplo,
 grabaciones hechas con el botón del equipo o pruebas de calibración) se baja a `_sin_sesion\<equipo>\` como
 `.bin` y `.csv`. **Liberar lo ya guardado en el PC** borra del equipo solo lo que ya tiene una copia completa.

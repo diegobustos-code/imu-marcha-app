@@ -128,6 +128,11 @@ class SimuladorEquipo:
                 self.grabando = False
                 self.archivo.close()
 
+    def es_activo(self, nombre):
+        """Como el firmware 2.3: el archivo que se está escribiendo (base o _contN) no se lee ni se borra."""
+        with self.lock:
+            return self.grabando and self.archivo is not None and Path(self.archivo.name).name == nombre
+
     # ---------------------------------------------------------------- fallas simuladas
     def apretar_boton(self):
         """Como mantener apretado 1 s el botón de la IMU con un PC conectado: pide iniciar o detener."""
@@ -208,12 +213,17 @@ class SimuladorEquipo:
                     self.enviar(200, [{"nombre": f.name, "bytes": f.stat().st_size} for f in sim.carpeta.glob("*.bin")])
                 elif u.path == "/archivo":
                     f = sim.carpeta / Path(q.get("n", "")).name
-                    if not f.is_file():
+                    if sim.es_activo(f.name):
+                        self.enviar(409, {"error": "grabando"})
+                    elif not f.is_file():
                         self.enviar(404, {"error": "no existe"})
                     else:
                         self.enviar(200, f.read_bytes(), "application/octet-stream")
                 elif u.path == "/borrar":
                     f = sim.carpeta / Path(q.get("n", "")).name
+                    if sim.es_activo(f.name):
+                        self.enviar(409, {"error": "grabando"})
+                        return
                     ok = f.is_file()
                     if ok:
                         f.unlink()

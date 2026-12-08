@@ -681,6 +681,8 @@ class PestanaRegistro(QtWidgets.QWidget):
                 self.escribir(f"{e['equipo']}: {e['muestras']} muestras ({e['duracion_s']} s); perdidos en vivo "
                               f"{e['perdidos_en_vivo']}, recuperados del respaldo {e['recuperados_del_respaldo']}, "
                               f"faltantes {e['faltantes_final']} → {e['archivo']}")
+                if e.get("muestras_saturadas"):
+                    self.escribir(f"   {e['muestras_saturadas']} muestras en el tope del sensor (±4 g o ±500 °/s)")
                 if e.get("liberado_en_equipo"):
                     self.escribir("   copia verificada en el PC; respaldo borrado de la memoria del equipo")
                 if e.get("reloj"):

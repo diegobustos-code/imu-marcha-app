@@ -31,6 +31,8 @@
 //      - con un PC conectado, le pide al PC que inicie o detenga el registro completo (IMU, cámaras
 //        y datos), con los datos de la sesión que estén en la app; el PC lo confirma en pantalla;
 //      - sin PC, graba o detiene un respaldo local (boton_<segundos>.bin), como antes.
+//  10. Versión 2.3: el archivo que se está escribiendo queda protegido aunque sea una continuación
+//      (<sesion>_contN.bin después de un reinicio): /archivo y /borrar responden 409 mientras graba.
 //
 // Arduino IDE: paquete "esp32" de Espressif; para los Stick, además la biblioteca M5Unified.
 // Esquema de particiones: elegir uno con espacio para archivos (por ejemplo "8M with spiffs").
@@ -57,7 +59,7 @@ const char*    CLAVE_EXISTENTE = "";
 const uint16_t PUERTO_DATOS  = 5005;
 const uint16_t PUERTO_CONTROL = 8080;
 const int      POR_PAQUETE   = 10;
-const char*    VERSION       = "2.2";
+const char*    VERSION       = "2.3";
 const uint32_t CPU_MHZ       = 80;               // 80 MHz basta para 100 Hz + WiFi y gasta menos que 240
 const uint8_t  BRILLO        = 60;               // 0 a 255
 const uint32_t PANTALLA_MS   = 20000;            // la pantalla se apaga sola después de esto
@@ -96,6 +98,7 @@ uint32_t avisoHora = 0;
 uint32_t botonPedidos = 0;            // veces que se pidió al PC iniciar o detener con el botón
 volatile uint32_t descartados = 0;    // paquetes que no cupieron en la cola
 String   sesion = "";
+String   archivoActivo = "";       // nombre del archivo que se está escribiendo (base o _contN)
 File     archivo;
 uint32_t bytesGrabados = 0;
 uint32_t inicioGrabacion = 0;
@@ -294,7 +297,8 @@ void iniciarGrabacion(String nombre) {
     if (!LittleFS.exists(c)) break;
     LittleFS.remove(c);
   }
-  archivo = LittleFS.open("/" + sesion + ".bin", FILE_WRITE);
+  archivoActivo = sesion + ".bin";
+  archivo = LittleFS.open("/" + archivoActivo, FILE_WRITE);
   bytesGrabados = 0;
   inicioGrabacion = millis();
   ultimoFlush = millis();
@@ -313,6 +317,7 @@ void detenerGrabacion() {
   grabando = false;
   archivo.flush();
   archivo.close();
+  archivoActivo = "";
   marcarGrabando(false);
   contarArchivos();
   ajustarReposoWifi();
@@ -330,7 +335,8 @@ void retomarSiCorresponde() {
   sesion = limpiar(s);
   int k = 1;
   while (LittleFS.exists("/" + sesion + "_cont" + String(k) + ".bin") && k < 99) k++;
-  archivo = LittleFS.open("/" + sesion + "_cont" + String(k) + ".bin", FILE_WRITE);
+  archivoActivo = sesion + "_cont" + String(k) + ".bin";
+  archivo = LittleFS.open("/" + archivoActivo, FILE_WRITE);
   bytesGrabados = 0;
   inicioGrabacion = millis();
   ultimoFlush = millis();
@@ -394,7 +400,7 @@ void configurarServidor() {
   });
   servidor.on("/archivo", [] {
     String n = servidor.arg("n");
-    if (grabando && n == sesion + ".bin") { responder(409, "{\"error\":\"grabando\"}"); return; }
+    if (grabando && n == archivoActivo) { responder(409, "{\"error\":\"grabando\"}"); return; }
     File f = LittleFS.open("/" + n, FILE_READ);
     if (!f) { responder(404, "{\"error\":\"no existe\"}"); return; }
     servidor.streamFile(f, "application/octet-stream");
@@ -402,7 +408,7 @@ void configurarServidor() {
   });
   servidor.on("/borrar", [] {
     String n = servidor.arg("n");
-    if (grabando && n == sesion + ".bin") { responder(409, "{\"error\":\"grabando\"}"); return; }
+    if (grabando && n == archivoActivo) { responder(409, "{\"error\":\"grabando\"}"); return; }
     bool ok = LittleFS.remove("/" + n);
     contarArchivos();
     responder(ok ? 200 : 404, ok ? "{\"ok\":true}" : "{\"error\":\"no existe\"}");
