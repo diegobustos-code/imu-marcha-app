@@ -258,6 +258,37 @@ def desfase_por_saltos(t_imu_saltos, t_vid_saltos):
     return float(np.median(d)), (float(d.max() - d.min()) if n > 1 else None)
 
 
+def desfase_por_reloj(meta, archivo_imu, archivo_video):
+    """Desfase t_IMU = t_video + desfase a partir de los relojes guardados en sesion.json: la IMU tiene su
+    hora de inicio en el PC (reloj sincronizado, incertidumbre de pocos ms) y la cámara la suya (hora del
+    celular corregida al PC). Devuelve None si falta alguno (sesiones antiguas o IMU sin datos en vivo)."""
+    try:
+        eq = next(e for e in meta.get("equipos", []) if e.get("archivo") == archivo_imu)
+        vid = next(v for v in meta.get("videos", []) if v.get("archivo") == archivo_video)
+        ini_imu = (eq.get("reloj") or {}).get("inicio_pc")
+        ini_vid = vid.get("inicio_pc")
+        if ini_imu is None or ini_vid is None:
+            return None
+        return float(ini_vid) - float(ini_imu)
+    except StopIteration:
+        return None
+
+
+def afinar_con_saltos(desfase_reloj, t_imu_saltos, t_vid_saltos, tolerancia_s=0.4):
+    """Usa los saltos del video para afinar el desfase del reloj: para cada salto del video busca un golpe de
+    la IMU a menos de tolerancia_s de donde el reloj dice que debería estar. Así un paso fuerte al caminar,
+    que también supera el umbral de la IMU, no se confunde con un salto. Devuelve (desfase, n_emparejados)."""
+    d = []
+    for tv in t_vid_saltos:
+        esperado = tv + desfase_reloj
+        cerca = [ti for ti in t_imu_saltos if abs(ti - esperado) <= tolerancia_s]
+        if cerca:
+            d.append(min(cerca, key=lambda ti: abs(ti - esperado)) - tv)
+    if not d:
+        return desfase_reloj, 0
+    return float(np.median(d)), len(d)
+
+
 # ------------------------------------------------------------------ concordancia
 def bland_altman(cam, imu):
     cam, imu = np.asarray(cam, float), np.asarray(imu, float)

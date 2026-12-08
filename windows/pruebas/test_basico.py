@@ -144,3 +144,18 @@ def test_revisar_sensor_quieto():
     assert r["ok"] and r["quieta"] and abs(r["g_media"] - 1) < 0.01
     movida = quieta.copy(); movida[:, 2] += 0.3 * np.sin(np.arange(n) / 10)
     assert not A.revisar_sensor_quieto(movida)["quieta"]
+
+
+def test_desfase_por_reloj_y_saltos():
+    """El desfase sale de los relojes de sesion.json; un paso fuerte lejos de lo esperado no lo corre."""
+    from imu_marcha_pc import analisis as A
+    meta = {"equipos": [{"archivo": "s_imu_M5.csv", "reloj": {"inicio_pc": 1000.000}}],
+            "videos": [{"archivo": "s_video_cam.mp4", "inicio_pc": 1000.050}]}
+    d = A.desfase_por_reloj(meta, "s_imu_M5.csv", "s_video_cam.mp4")
+    assert abs(d - 0.050) < 1e-9
+    assert A.desfase_por_reloj(meta, "otro.csv", "s_video_cam.mp4") is None
+    # salto del video en 3,00 s; la IMU tiene pasos en 0,5 y 1,1 s (antes se emparejaban) y el golpe real en 3,07 s
+    d2, n = A.afinar_con_saltos(d, [0.5, 1.1, 3.07, 4.0], [3.00])
+    assert n == 1 and abs(d2 - 0.07) < 1e-9
+    d3, n3 = A.afinar_con_saltos(d, [0.5, 1.1], [3.00])          # sin golpe cerca: se queda con el reloj
+    assert n3 == 0 and d3 == d

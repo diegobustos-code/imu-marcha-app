@@ -1249,6 +1249,13 @@ class PestanaProcesar(QtWidgets.QWidget):
             r = json.loads(res.read_text(encoding="utf-8"))
             self.sp_desfase.setValue(r.get("desfase_s", 0))
             self.fijar_tramo(r.get("t0_video_s", 0), r.get("t1_video_s", 0))
+            d_reloj = self.desfase_reloj()
+            if d_reloj is not None and abs(r.get("desfase_s", 0) - d_reloj) > 0.5:
+                # resultado calculado con la versión que emparejaba pasos como saltos: se corrige el desfase
+                self.sincronizar()
+                self.fijar_tramo(r.get("t0_video_s", 0), r.get("t1_video_s", 0))
+                self.lbl_sync.setText(self.lbl_sync.text() + f" ⚠ El resultado guardado usaba {r.get('desfase_s', 0):+.3f} s, "
+                                      "que estaba corrido: vuelve a calcular esta sesión.")
 
     def elegir_video(self):
         a, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Video de la cámara", str(self.carpeta or ""),
@@ -1307,6 +1314,14 @@ class PestanaProcesar(QtWidgets.QWidget):
             return None
         return A.leer_imu(self.carpeta / self.cb_imu.currentText())
 
+    def desfase_reloj(self):
+        """t_IMU = t_video + desfase según los relojes de sesion.json (None si no están)."""
+        try:
+            meta = json.loads((self.carpeta / "sesion.json").read_text(encoding="utf-8"))
+            return A.desfase_por_reloj(meta, self.cb_imu.currentText(), Path(self.ed_video.text()).name)
+        except Exception:
+            return None
+
     def sincronizar(self):
         imu = self.datos_imu()
         if imu is None or self.puntos is None:
@@ -1316,11 +1331,25 @@ class PestanaProcesar(QtWidgets.QWidget):
         pts = self.puntos.copy(); pts["tiempo_s"] = self.tiempos_video()
         si = A.saltos_imu(t, acc)
         sv = A.saltos_video(pts, fps)
-        d, disp = A.desfase_por_saltos(si, sv)
-        txt = f"Saltos en la IMU: {len(si)} · en el video: {len(sv)}. "
-        if d is None:
-            txt += "No se pudieron emparejar; ajusta el desfase a mano."
+        d_reloj = self.desfase_reloj()
+        if d_reloj is not None:
+            # El reloj guardado al grabar manda; los saltos solo lo afinan si calzan cerca. Antes se emparejaba
+            # el primer golpe de la IMU con el primer salto del video, y los pasos fuertes (sobre 1,6 g)
+            # corrían el desfase varios segundos.
+            d, n = A.afinar_con_saltos(d_reloj, si, sv)
+            txt = (f"Desfase por los relojes de la sesión: {d_reloj:+.3f} s"
+                   + (f"; afinado con {n} salto(s): {d:+.3f} s." if n else
+                      " (no hubo saltos que calzaran; se usa el del reloj)."))
+            self.sp_desfase.setValue(d)
+            self.lbl_sync.setText(txt)
+            d = None; disp = None
+            txt = self.lbl_sync.text() + " "
         else:
+            d, disp = A.desfase_por_saltos(si, sv)
+            txt = f"Sin relojes en sesion.json. Saltos en la IMU: {len(si)} · en el video: {len(sv)}. "
+        if d is None and d_reloj is None:
+            txt += "No se pudieron emparejar; ajusta el desfase a mano."
+        elif d is not None:
             self.sp_desfase.setValue(d)
             txt += f"Desfase {d:.3f} s" + (f" (dispersión entre saltos {disp * 1000:.0f} ms)" if disp is not None else "")
             if disp is not None and disp > 0.1:
