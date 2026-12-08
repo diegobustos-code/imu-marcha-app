@@ -10,11 +10,16 @@ contiene solo el software de captura y procesamiento; no contiene datos de perso
 **Descargas listas para usar:** [última versión](https://github.com/diegobustos-code/imu-marcha-app/releases/latest)
 (app de Windows, APK de Android y firmware). Lo que cambió en cada una está en [Versiones publicadas](#versiones-publicadas).
 
+**¿Primera vez?** El [manual de uso](docs/MANUAL.md) explica paso a paso, con imágenes, cómo instalar y usar la app de
+Windows, la app de Android y el firmware, qué hacer cuando algo falla y cómo modificar el sistema. También está en
+[PDF](docs/Manual_IMU_Marcha.pdf).
+
 | Carpeta | Qué es |
 |---|---|
 | `firmware/imu_marcha` | Firmware único (versión 2.4) para **M5StickS3**, **M5StickC Plus2** o **ESP32 + MPU-6050**: muestreo a 100 Hz, envío UDP (puerto 5005, paquetes de 164 bytes como `imu_esp32_udp.ino`), control HTTP (puerto 8080) y respaldo en la memoria interna. |
 | `android` | App Android: prueba de compatibilidad del teléfono, emisor (el celular hace de IMU, con control remoto y respaldo), receptor (como `ver_imu.py`, con largo del recorrido y posición al partir) y **cámara** (el celular filma la sesión y el PC lo enciende y descarga el video). |
 | `windows` | App de Windows: registro con varios equipos a la vez, inicio y término a distancia (también con el botón de la IMU, con pitidos), largo del recorrido y posición al partir, descarga del respaldo, procesamiento del video con MediaPipe, sincronización por saltos y concordancia (Bland-Altman e ICC con los criterios del plan). |
+| `docs` | Manual de uso con imágenes, en Markdown y PDF. |
 | `herramientas` | `ver_imu.py` y `simulador_esp32.py` (versión corregida de los programas del informe de la IMU). |
 
 Las tres partes hablan el mismo protocolo, así que cualquier combinación funciona: el PC recibe del celular y de
@@ -251,6 +256,7 @@ cuando solo cambió el README. La columna «Actualizar» dice qué hay que reins
 
 | Versión | Fecha | Qué cambió | Actualizar |
 |---|---|---|---|
+| v36 | 08-12-2026 | Manual de uso con imágenes (`docs/MANUAL.md` y PDF). Registro: con un pasillo corto, la app ya no lo marca en rojo; dice cuántos tramos de ida y vuelta caminar, porque al procesar se sacan los giros. | Windows (opcional) |
 | v35 | 08-12-2026 | Procesar: detecta los giros con el giroscopio de la IMU (y los ratos de pie quieto) y los saca de la IMU y del video; la frecuencia sale de los tramos rectos que quedan, y la pasada es válida si suman 6 s o más. Los giros se ven en rojo en el gráfico. Sirve para pasillos cortos, ida y vuelta. | Windows (y volver a calcular las sesiones) |
 | v34 | 08-12-2026 | README con esta bitácora. Los programas son los de la v33. | — |
 | v33 | 08-12-2026 | Al detener (botón o PC), la IMU y las cámaras paran a la vez, antes de las descargas; antes la IMU seguía grabando mientras se bajaba el video. | Windows |

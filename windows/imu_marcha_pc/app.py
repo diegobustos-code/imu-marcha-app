@@ -320,9 +320,11 @@ class PestanaRegistro(QtWidgets.QWidget):
         else:
             d = P.duracion_tramo_s(largo)
             txt = f"Con {largo:g} m, cada tramo recto dura unos {d:.0f} s a paso normal (mínimo {A.MIN_DURACION_S} s)."
-            color = f"color:{E.ROJO};" if d < A.MIN_DURACION_S and c not in P.DISTANCIA_FIJA_M else ""
+            color = f"color:{E.AMBAR};" if d < A.MIN_DURACION_S and c not in P.DISTANCIA_FIJA_M else ""
             if color:
-                txt += " Camina más lento o usa un pasillo más largo."
+                n = int(np.ceil(A.MIN_DURACION_S / max(d, 0.1))) + 1   # un tramo de margen: los giros se recortan
+                txt += (f" Camina ida y vuelta, al menos {n} tramos: al procesar, la app saca los giros y suma "
+                        "los tramos rectos.")
         self.lbl_recorrido.setText(txt)
         self.lbl_recorrido.setStyleSheet(color)
 
