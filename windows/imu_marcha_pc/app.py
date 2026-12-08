@@ -244,6 +244,7 @@ class PestanaRegistro(QtWidgets.QWidget):
         fila_p.addWidget(self.lbl_pend, 1); fila_p.addWidget(self.btn_recuperar)
         izq.addLayout(fila_p)
         self.log = QtWidgets.QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(500)
+        self.log.setMinimumHeight(150)
         izq.addWidget(self.log, 1)
 
         der = QtWidgets.QVBoxLayout()
@@ -264,8 +265,12 @@ class PestanaRegistro(QtWidgets.QWidget):
         der.addWidget(self.g_senal, 1); der.addWidget(self.g_esp, 1); der.addWidget(self.lbl_fd)
 
         raiz = QtWidgets.QHBoxLayout(self)
-        wi = QtWidgets.QWidget(); wi.setLayout(izq); wi.setMaximumWidth(560)
-        raiz.addWidget(wi); raiz.addLayout(der, 1)
+        wi = QtWidgets.QWidget(); wi.setLayout(izq)
+        # en pantallas de 1080 px o menos, el panel no cabe: se desplaza en vez de aplastar los textos
+        sc = QtWidgets.QScrollArea(); sc.setWidget(wi); sc.setWidgetResizable(True)
+        sc.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff); sc.setFrameShape(QtWidgets.QFrame.NoFrame)
+        sc.setFixedWidth(585)
+        raiz.addWidget(sc); raiz.addLayout(der, 1)
 
         self.usar = {}
         self.alertas_vistas = set()
@@ -314,11 +319,10 @@ class PestanaRegistro(QtWidgets.QWidget):
             color = ""
         else:
             d = P.duracion_tramo_s(largo)
-            txt = (f"Con {largo:g} m, cada tramo recto dura unos {d:.0f} s a paso normal; el análisis pide al menos "
-                   f"{A.MIN_DURACION_S} s por tramo.")
+            txt = f"Con {largo:g} m, cada tramo recto dura unos {d:.0f} s a paso normal (mínimo {A.MIN_DURACION_S} s)."
             color = f"color:{E.ROJO};" if d < A.MIN_DURACION_S and c not in P.DISTANCIA_FIJA_M else ""
             if color:
-                txt += " Camina más lento o usa un pasillo más largo para que los tramos sirvan."
+                txt += " Camina más lento o usa un pasillo más largo."
         self.lbl_recorrido.setText(txt)
         self.lbl_recorrido.setStyleSheet(color)
 
