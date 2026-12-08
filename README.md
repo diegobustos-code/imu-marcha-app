@@ -12,9 +12,9 @@ contiene solo el software de captura y procesamiento; no contiene datos de perso
 
 | Carpeta | Qué es |
 |---|---|
-| `firmware/imu_marcha` | Firmware único para **M5StickS3**, **M5StickC Plus2** o **ESP32 + MPU-6050**: muestreo a 100 Hz, envío UDP (puerto 5005, paquetes de 164 bytes como `imu_esp32_udp.ino`), control HTTP (puerto 8080) y respaldo en la memoria interna. |
-| `android` | App Android: prueba de compatibilidad del teléfono, emisor (el celular hace de IMU, con control remoto y respaldo), receptor (como `ver_imu.py`) y **cámara** (el celular filma la sesión y el PC lo enciende y descarga el video). |
-| `windows` | App de Windows: registro con varios equipos a la vez, inicio y término a distancia, descarga del respaldo, procesamiento del video con MediaPipe, sincronización por saltos y concordancia (Bland-Altman e ICC con los criterios del plan). |
+| `firmware/imu_marcha` | Firmware único (versión 2.4) para **M5StickS3**, **M5StickC Plus2** o **ESP32 + MPU-6050**: muestreo a 100 Hz, envío UDP (puerto 5005, paquetes de 164 bytes como `imu_esp32_udp.ino`), control HTTP (puerto 8080) y respaldo en la memoria interna. |
+| `android` | App Android: prueba de compatibilidad del teléfono, emisor (el celular hace de IMU, con control remoto y respaldo), receptor (como `ver_imu.py`, con largo del recorrido y posición al partir) y **cámara** (el celular filma la sesión y el PC lo enciende y descarga el video). |
+| `windows` | App de Windows: registro con varios equipos a la vez, inicio y término a distancia (también con el botón de la IMU, con pitidos), largo del recorrido y posición al partir, descarga del respaldo, procesamiento del video con MediaPipe, sincronización por saltos y concordancia (Bland-Altman e ICC con los criterios del plan). |
 | `herramientas` | `ver_imu.py` y `simulador_esp32.py` (versión corregida de los programas del informe de la IMU). |
 
 Las tres partes hablan el mismo protocolo, así que cualquier combinación funciona: el PC recibe del celular y de
@@ -94,15 +94,21 @@ y los minutos libres, y la temperatura. Al terminar una sesión, el PC deja un a
 `OK P01_tug_1 (borrado)` si todo quedó completo en el PC y el respaldo se borró, o naranja `REVISAR …` si hay que
 mirar la app.
 
-## Iniciar y detener con el botón de la IMU (firmware 2.2)
+## Iniciar y detener con el botón de la IMU (firmware 2.2; pitidos desde el 2.4)
 
 Un toque al botón grande solo enciende la pantalla. **Mantenerlo apretado 1 s** inicia o detiene:
 
 - **Con la app de Windows conectada** (la pantalla dice «PC conectado»), le pide al PC que inicie o detenga el
   registro completo: la IMU, las cámaras de los celulares y el guardado, con el participante, el tipo de registro,
   la condición y la repetición que estén en la pantalla del PC. Es lo mismo que apretar «Iniciar registro» en el PC.
-  La IMU muestra «Pidiendo al PC…» y luego GRABANDO; al detener, el aviso verde o naranja de siempre.
-- **Sin PC**, graba o detiene un respaldo solo en la memoria de la IMU (`boton_<segundos>.bin`), como antes.
+  La IMU muestra «Pidiendo al PC…» y luego GRABANDO. Desde el firmware 2.4 da un pitido largo cuando todo
+  quedó grabando (señal para partir). Al terminar de caminar, otra vez 1 s apretado detiene todo: la IMU, el video
+  de las cámaras y la sesión en el PC, que baja y verifica el respaldo y los videos. Al final, el aviso verde o
+  naranja de siempre, con dos pitidos cortos (todo OK) o tres graves (revisar el PC). Ese último pitido tarda unos
+  segundos, lo que demora la descarga: conviene esperarlo antes de la pasada siguiente.
+- **Sin PC**, graba o detiene un respaldo solo en la memoria de la IMU (`boton_<segundos>.bin`), como antes; desde el
+  2.4 con un pitido al iniciar y dos al detener. Con solo el celular como receptor, el botón no controla el CSV del
+  celular: ahí se usa «Segundos» en la pestaña Receptor para que se detenga solo.
 
 Como nadie está frente al PC, la app no abre ventanas: si un equipo no está listo no inicia y la IMU muestra en
 naranja «PC: equipos no listos»; si la sesión ya existe, sube la repetición hasta una libre. Dos pedidos con menos
@@ -189,7 +195,7 @@ cambia con estos desvíos pequeños.
 | `/archivos` | Lista de respaldos |
 | `/archivo?n=P01_normal_1.bin` | Descarga un respaldo (mismos paquetes de 164 bytes, uno tras otro) |
 | `/borrar?n=...` | Borra un respaldo |
-| `/aviso?txt=X&ok=1` | Firmware 2.1: muestra un aviso del PC en la pantalla (verde con `ok=1`, naranja con `ok=0`) |
+| `/aviso?txt=X&ok=1&pitido=inicio` | Firmware 2.1: muestra un aviso del PC en la pantalla (verde con `ok=1`, naranja con `ok=0`). Desde el 2.4, `pitido=inicio` (largo), `ok` (dos cortos) o `revisar` (tres graves); sin `pitido`, no suena |
 | `/emisor/iniciar`, `/emisor/detener` | Solo el celular: enciende o apaga el envío de datos desde el PC |
 | `/camara/estado`, `/camara/hora` | Solo la pantalla Cámara: estado (lista, grabando, cerrando, memoria, batería) y hora del celular en ms |
 | `/camara/inicio?sesion=X`, `/camara/fin` | Empieza y termina el video `X.mp4` |
@@ -222,7 +228,8 @@ archivos empiezan con el nombre de la sesión, para que el video y los datos se 
 `<sesión>_video_<cámara>.mp4` con su `.json` si hubo cámaras (por ejemplo `P01_tug_1_imu_M5StickS3.csv` y
 `P01_tug_1_video_Cámara_frontal.mp4`). Las sesiones grabadas antes de este cambio conservan los nombres
 `imu_<equipo>.csv` y `video_<cámara>.mp4`, y la pestaña Procesar abre los dos. Además: `respaldo_<equipo>.bin`, `paquetes_<equipo>.csv`
-(hora de llegada de cada paquete), `sesion.json`, y después del procesamiento `puntos_video.csv` y `resultado.json`.
+(hora de llegada de cada paquete), `sesion.json` (con el largo del recorrido, `largo_m`, y la posición al partir,
+`inicio_posicion`), y después del procesamiento `puntos_video.csv` y `resultado.json`.
 Todas las sesiones procesadas se reúnen en `resultados_etapa2.csv`.
 
 ## Compilación
