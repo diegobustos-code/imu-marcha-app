@@ -159,3 +159,28 @@ def test_desfase_por_reloj_y_saltos():
     assert n == 1 and abs(d2 - 0.07) < 1e-9
     d3, n3 = A.afinar_con_saltos(d, [0.5, 1.1], [3.00])          # sin golpe cerca: se queda con el reloj
     assert n3 == 0 and d3 == d
+
+
+def test_giros_y_tramos_rectos():
+    """Un giro de 180° en 1 s (como dar la vuelta en el pasillo) se detecta y se saca; el balanceo del
+    tronco al caminar derecho no cuenta como giro."""
+    import numpy as np
+    from imu_marcha_pc import analisis as A
+    fs = 100
+    t = np.arange(0, 20, 1 / fs)
+    f = 1.8                                                     # pasos por segundo
+    acc = np.column_stack([1 + 0.3 * np.sin(2 * np.pi * f * t), 0.05 * np.sin(2 * np.pi * f / 2 * t), 0 * t])
+    gyr = np.zeros((len(t), 3))
+    gyr[:, 0] = 15 * np.sin(2 * np.pi * f / 2 * t)              # balanceo: ±15 °/s
+    giro = (t >= 9.5) & (t < 10.5)
+    gyr[giro, 0] += 180                                          # 180° en 1 s
+    giros = A.giros_imu(t, acc, gyr)
+    assert len(giros) == 1 and giros[0][0] < 9.6 and giros[0][1] > 10.4, giros
+    tramos = A.tramos_rectos(0, 20, giros)
+    assert len(tramos) == 2 and abs(sum(b - a for a, b in tramos) - 20 + (giros[0][1] - giros[0][0])) < 0.05
+    # la frecuencia con los dos tramos juntos sale la de los pasos
+    _, v, _ = A.senal_imu(t, acc)
+    segs = [v[(t >= a) & (t <= b)] for a, b in tramos]
+    r = A.frecuencia_segmentos(segs, fs)
+    assert abs(r["frec_dominante_hz"] - f) < 0.03, r
+    assert A.tramos_rectos(0, 5, [(1, 4)]) == []                # lo que queda es muy corto

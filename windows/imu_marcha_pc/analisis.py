@@ -215,6 +215,174 @@ def frecuencia_video(df, fps, ventana=None):
     return r
 
 
+# ------------------------------------------------------------------ giros (tramos rectos)
+GIRO_UMBRAL_DPS = 40.0      # velocidad de giro sobre el eje vertical (suavizada a 1 Hz) que marca un giro
+GIRO_ANGULO_MIN = 45.0      # un giro de verdad suma al menos este ángulo (descarta el balanceo del tronco)
+GIRO_MARGEN_S = 0.5         # se descarta además medio segundo antes y después (frenar y retomar el paso)
+SEGMENTO_MIN_S = 2.5        # un tramo recto más corto que esto no entra al cálculo
+QUIETO_STD_G = 0.05         # bajo esta variación de la aceleración vertical (en 1 s) la persona está quieta
+
+
+def leer_giroscopio(ruta):
+    d = pd.read_csv(ruta)
+    cols = ["gx_dps", "gy_dps", "gz_dps"]
+    if not all(c in d for c in cols):
+        return None
+    return d[cols].to_numpy(float)
+
+
+def giros_imu(t, acc, gyr):
+    """Intervalos de giro [(ini, fin), ...] en el tiempo de la IMU, con el giroscopio sobre el eje vertical
+    (el mismo eje donde la gravedad pesa más). Al caminar derecho ese giro oscila cerca de cero; al dar
+    la vuelta en el pasillo sube a 100-200 °/s durante cerca de un segundo."""
+    t = np.asarray(t, float)
+    tg, a = imu_a_grilla(t, np.asarray(acc, float))
+    _, g = imu_a_grilla(t, np.asarray(gyr, float))
+    eje = eje_vertical(a)
+    yaw = pasabajo(g[:, eje], FS_IMU, 1.0)
+    activo = np.abs(yaw) > GIRO_UMBRAL_DPS
+    giros = []
+    i = 0
+    while i < len(activo):
+        if activo[i]:
+            j = i
+            while j < len(activo) and activo[j]:
+                j += 1
+            angulo = abs(np.sum(yaw[i:j]) / FS_IMU)
+            if angulo >= GIRO_ANGULO_MIN:
+                giros.append([tg[i] - GIRO_MARGEN_S, tg[j - 1] + GIRO_MARGEN_S])
+            i = j
+        else:
+            i += 1
+    unidos = []
+    for g0, g1 in giros:                          # giros que se tocan quedan como uno
+        if unidos and g0 <= unidos[-1][1]:
+            unidos[-1][1] = max(unidos[-1][1], g1)
+        else:
+            unidos.append([g0, g1])
+    return [tuple(x) for x in unidos]
+
+
+def tramos_rectos(t0, t1, giros, min_s=SEGMENTO_MIN_S):
+    """Partes de [t0, t1] que quedan al sacar los giros; solo las de al menos min_s."""
+    tramos, ini = [], t0
+    for g0, g1 in sorted(giros):
+        if g1 <= t0 or g0 >= t1:
+            continue
+        if g0 > ini:
+            tramos.append((ini, g0))
+        ini = max(ini, g1)
+    if t1 > ini:
+        tramos.append((ini, t1))
+    return [(a, b) for a, b in tramos if b - a >= min_s]
+
+
+def quieto_imu(t, v, fs=FS_IMU, min_s=1.0):
+    """Intervalos en que la persona está de pie quieta (antes de partir o al terminar), con la señal
+    vertical de la IMU ya filtrada. No son marcha y se sacan igual que los giros."""
+    s = pd.Series(v).rolling(int(fs), center=True, min_periods=1).std().to_numpy()
+    q = s < QUIETO_STD_G
+    tramos, i = [], 0
+    while i < len(q):
+        if q[i]:
+            j = i
+            while j < len(q) and q[j]:
+                j += 1
+            if (j - i) / fs >= min_s:
+                tramos.append((t[i], t[j - 1]))
+            i = j
+        else:
+            i += 1
+    return tramos
+
+
+def espectro_segmentos(segmentos, fs):
+    """Espectro promedio de varios tramos (cada uno pesa según su largo)."""
+    segs = [np.asarray(s, float) - np.mean(s) for s in segmentos if len(s) >= 2 * fs]
+    if not segs:
+        raise ValueError("No queda ningún tramo recto suficiente")
+    total = sum(len(s) for s in segs)
+    p = None
+    for s in segs:
+        f, ps = welch(s, fs)
+        p = ps * len(s) / total if p is None else p + ps * len(s) / total
+    return f, p, segs
+
+
+def frecuencia_segmentos(segmentos, fs):
+    """Frecuencia dominante con varios tramos rectos: se promedian sus espectros (cada uno pesa según su
+    largo) y los pasos se cuentan en cada tramo por separado. Misma regla de errores gruesos que una sola
+    señal. segmentos: lista de arreglos ya filtrados."""
+    f, p, segs = espectro_segmentos(segmentos, fs)
+    if len(segs) == 1:
+        return frecuencia_con_control(segs[0], fs)
+    banda = (f >= 0.5) & (f <= 3.0)
+    i = int(np.argmax(np.where(banda, p, 0)))
+    mitad = p[i] / 2
+    izq, der = i, i
+    while izq > 0 and p[izq] > mitad:
+        izq -= 1
+    while der < len(p) - 1 and p[der] > mitad:
+        der += 1
+    fd = float(f[i])
+    intervalos, n = [], 0
+    for s in segs:
+        suave = pasabajo(s, fs, 3)
+        picos, _ = signal.find_peaks(suave, distance=int(0.3 * fs), prominence=0.3 * np.std(suave))
+        n += len(picos)
+        intervalos.extend(np.diff(picos) / fs)
+    cad = 60 / np.median(intervalos) if len(intervalos) >= 2 else np.nan
+    res = {"frec_dominante_hz": fd, "ancho_pico_hz": float(f[der] - f[izq]), "cadencia_conteo_pasos_min": cad,
+           "n_pasos": n, "corregida": False, "descartada": False, "frec_original_hz": fd}
+    if n < MIN_PASOS or not np.isfinite(cad):
+        res["descartada"] = True
+        return res
+    if not (RAZON_MIN <= fd * 60 / cad <= RAZON_MAX):
+        picos, _ = signal.find_peaks(np.where(banda, p, 0))
+        if len(picos):
+            k = picos[np.argmin(np.abs(f[picos] - cad / 60))]
+            res["frec_dominante_hz"] = float(f[k])
+            res["corregida"] = True
+    return res
+
+
+def frecuencias_sin_giros(t, acc, gyr, df, fps, ventana_video, desfase):
+    """Cámara e IMU con los mismos tramos rectos. Los giros se detectan con la IMU y se pasan al tiempo del
+    video con el desfase (t_IMU = t_video + desfase). Devuelve (resultado_video, resultado_imu, detalle)."""
+    v0, v1 = ventana_video
+    giros_i = giros_imu(t, acc, gyr) if gyr is not None else []
+    giros_v = [(a - desfase, b - desfase) for a, b in giros_i]
+    ti_all, vi_all, _ = senal_imu(t, acc)
+    quietos_v = [(a - desfase, b - desfase) for a, b in quieto_imu(ti_all, vi_all)]
+    tramos_v = tramos_rectos(v0, v1, giros_v + quietos_v)
+    if not tramos_v:
+        raise ValueError("Al sacar los giros no queda ningún tramo recto de al menos "
+                         f"{SEGMENTO_MIN_S} s en la ventana elegida")
+    # video: cada tramo recto se filtra por separado; si se filtrara la ventana entera, el salto brusco de la
+    # cadera durante el giro (la persona se da vuelta frente a la cámara) se esparce a los tramos vecinos
+    segs_v, perdidos_n, cuadros_n = [], 0.0, 0
+    for a, b in tramos_v:
+        _, ys, perd = senal_cadera(df, fps, (a, b))
+        segs_v.append(ys)
+        perdidos_n += perd * len(ys); cuadros_n += len(ys)
+    perdido = perdidos_n / cuadros_n if cuadros_n else 1.0
+    rv = frecuencia_segmentos(segs_v, fps)
+    dur_recta = float(sum(b - a for a, b in tramos_v))
+    rv.update({"duracion_s": dur_recta, "pct_cuadros_perdidos": 100 * perdido,
+               "valida": bool(perdido <= MAX_PERDIDOS and dur_recta >= MIN_DURACION_S and not rv["descartada"]),
+               "t_inicio_s": float(tramos_v[0][0]), "t_fin_s": float(tramos_v[-1][1])})
+    ti, vi, eje = senal_imu(t, acc, (v0 + desfase, v1 + desfase))
+    segs_i = [vi[(ti >= a + desfase) & (ti <= b + desfase)] for a, b in tramos_v]
+    ri = frecuencia_segmentos(segs_i, FS_IMU)
+    ri.update({"duracion_s": dur_recta, "eje_vertical": eje})
+    detalle = {"giros_video_s": [(round(float(a), 2), round(float(b), 2)) for a, b in giros_v if b > v0 and a < v1],
+               "tramos_rectos_video_s": [(round(float(a), 2), round(float(b), 2)) for a, b in tramos_v],
+               "duracion_recta_s": round(dur_recta, 2), "n_giros": sum(1 for a, b in giros_v if b > v0 and a < v1),
+               "quieto_video_s": [(round(float(a), 2), round(float(b), 2)) for a, b in quietos_v if b > v0 and a < v1],
+               "segmentos_video": segs_v, "segmentos_imu": segs_i}
+    return rv, ri, detalle
+
+
 # ------------------------------------------------------------------ sincronización por saltos
 def saltos_imu(t, acc, umbral_g=1.6, buscar_s=30):
     """Instantes de los aterrizajes de los saltos del inicio (picos de |a| sobre el umbral)."""

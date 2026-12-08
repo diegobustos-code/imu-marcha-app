@@ -131,6 +131,16 @@ Pensado para hacer las pruebas solo, con la IMU ya puesta en la espalda:
   (al pitido largo se para, camina hasta el cono, gira, vuelve y se sienta). Se elige solo con la condición y se
   puede cambiar. Si parte sentado, la marca de sincronización (salto) se hace de pie, antes de sentarse.
 
+## Pasillos cortos: giros y tramos rectos
+
+Si el pasillo es corto, se puede caminar ida y vuelta. Al procesar, la app detecta cada giro con el giroscopio de la
+IMU (al dar la vuelta, el giro sobre el eje vertical sube a 100-200 °/s durante cerca de un segundo) y lo saca, con
+medio segundo de margen, de la IMU y del video; también saca los ratos de pie quieto al inicio y al final. La
+frecuencia se calcula promediando los espectros de los tramos rectos que quedan, cada uno filtrado por separado, y la
+pasada es válida si suman al menos 6 s. En «Procesar sesión» los giros se ven en rojo y los ratos quietos en gris; se
+puede desactivar con la casilla «Sacar los giros…». `resultado.json` guarda `n_giros`, `duracion_recta_s` y
+`tramos_rectos_video_s`.
+
 ## Memoria de los equipos y aviso de «todo OK»
 
 Al detener, el PC baja el respaldo de cada IMU y el video de cada celular y comprueba que la copia tenga el
@@ -241,6 +251,8 @@ cuando solo cambió el README. La columna «Actualizar» dice qué hay que reins
 
 | Versión | Fecha | Qué cambió | Actualizar |
 |---|---|---|---|
+| v35 | 08-12-2026 | Procesar: detecta los giros con el giroscopio de la IMU (y los ratos de pie quieto) y los saca de la IMU y del video; la frecuencia sale de los tramos rectos que quedan, y la pasada es válida si suman 6 s o más. Los giros se ven en rojo en el gráfico. Sirve para pasillos cortos, ida y vuelta. | Windows (y volver a calcular las sesiones) |
+| v34 | 08-12-2026 | README con esta bitácora. Los programas son los de la v33. | — |
 | v33 | 08-12-2026 | Al detener (botón o PC), la IMU y las cámaras paran a la vez, antes de las descargas; antes la IMU seguía grabando mientras se bajaba el video. | Windows |
 | v32 | 08-12-2026 | Procesar: el desfase IMU–video sale de los relojes guardados en `sesion.json`; los saltos solo lo afinan. Antes los pasos fuertes se tomaban como saltos y el desfase quedaba corrido 4 a 7 s. Avisa si un resultado antiguo tenía el desfase corrido. | Windows (y volver a calcular las sesiones) |
 | v30 y v31 | 08-12-2026 | Concordancia: selector entre resultados del estudio y de las pruebas. Registro: panel con desplazamiento para pantallas de 1080 px. | Windows |

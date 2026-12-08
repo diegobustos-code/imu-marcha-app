@@ -1173,6 +1173,14 @@ class PestanaProcesar(QtWidgets.QWidget):
         for s in (self.sp_t0, self.sp_t1):
             s.setRange(0, 100000); s.setDecimals(2); s.setSuffix(" s (tiempo del video)")
         f4.addRow("Desde:", self.sp_t0); f4.addRow("Hasta:", self.sp_t1)
+        self.chk_giros = QtWidgets.QCheckBox("Sacar los giros y los ratos de pie quieto (con la IMU)")
+        self.chk_giros.setChecked(True)
+        self.chk_giros.setToolTip("Si la persona da la vuelta en el pasillo, el giro se detecta con el giroscopio de la "
+                                  "IMU (sube a 100-200 °/s sobre el eje vertical) y se saca, con medio segundo de margen, "
+                                  "de la IMU y del video. La frecuencia se calcula con los tramos rectos que quedan; la "
+                                  "pasada es válida si suman al menos 6 s. En el gráfico de arriba los giros salen en rojo.")
+        self.chk_giros.toggled.connect(self.dibujar_sync)
+        f4.addRow(self.chk_giros)
         self.btn_calc = QtWidgets.QPushButton(E.icono("concordancia"), " Calcular y guardar"); self.btn_calc.clicked.connect(self.calcular)
         f4.addRow(self.btn_calc)
         self.lbl_res = QtWidgets.QLabel(); self.lbl_res.setWordWrap(True)
@@ -1252,8 +1260,7 @@ class PestanaProcesar(QtWidgets.QWidget):
             d_reloj = self.desfase_reloj()
             if d_reloj is not None and abs(r.get("desfase_s", 0) - d_reloj) > 0.5:
                 # resultado calculado con la versión que emparejaba pasos como saltos: se corrige el desfase
-                self.sincronizar()
-                self.fijar_tramo(r.get("t0_video_s", 0), r.get("t1_video_s", 0))
+                self.sincronizar()               # también propone de nuevo el tramo (toda la pasada)
                 self.lbl_sync.setText(self.lbl_sync.text() + f" ⚠ El resultado guardado usaba {r.get('desfase_s', 0):+.3f} s, "
                                       "que estaba corrido: vuelve a calcular esta sesión.")
 
@@ -1337,6 +1344,8 @@ class PestanaProcesar(QtWidgets.QWidget):
             # el primer golpe de la IMU con el primer salto del video, y los pasos fuertes (sobre 1,6 g)
             # corrían el desfase varios segundos.
             d, n = A.afinar_con_saltos(d_reloj, si, sv)
+            if n == 0:
+                sv = np.array([])      # lo que parecía salto en el video no calzó con la IMU: no se usa
             txt = (f"Desfase por los relojes de la sesión: {d_reloj:+.3f} s"
                    + (f"; afinado con {n} salto(s): {d:+.3f} s." if n else
                       " (no hubo saltos que calzaran; se usa el del reloj)."))
@@ -1383,6 +1392,20 @@ class PestanaProcesar(QtWidgets.QWidget):
         yv = y - np.nanmedian(y)
         sy = np.nanstd(yv) or 1
         self.c_vid.setData(tv, np.nan_to_num(yv / sy) + 4, connect="finite")
+        # giros detectados con la IMU, en el tiempo del video (franjas rojas)
+        for z in getattr(self, "zonas_giro", []):
+            self.g_sync.removeItem(z)
+        self.zonas_giro = []
+        gyr = A.leer_giroscopio(self.carpeta / self.cb_imu.currentText()) if self.carpeta else None
+        if gyr is not None and self.chk_giros.isChecked():
+            for a, b in A.giros_imu(t, acc, gyr):
+                z = pg.LinearRegionItem((a - d, b - d), movable=False, brush=pg.mkBrush(200, 40, 40, 45),
+                                        pen=pg.mkPen(None))
+                self.g_sync.addItem(z); self.zonas_giro.append(z)
+            for a, b in A.quieto_imu(tt, v):          # de pie quieto: tampoco es marcha (gris)
+                z = pg.LinearRegionItem((a - d, b - d), movable=False, brush=pg.mkBrush(120, 120, 120, 45),
+                                        pen=pg.mkPen(None))
+                self.g_sync.addItem(z); self.zonas_giro.append(z)
         self.tramo_cambio()
 
     def fijar_tramo(self, t0, t1):
@@ -1413,10 +1436,16 @@ class PestanaProcesar(QtWidgets.QWidget):
         d = self.sp_desfase.value()
         t0, t1 = self.sp_t0.value(), self.sp_t1.value()
         pts = self.puntos.copy(); pts["tiempo_s"] = self.tiempos_video()
+        gyr = A.leer_giroscopio(self.carpeta / self.cb_imu.currentText())
+        detalle = {"n_giros": 0, "giros_video_s": [], "tramos_rectos_video_s": [], "duracion_recta_s": None}
         try:
-            rv = A.frecuencia_video(pts, fps, ventana=(t0, t1))
-            # el mismo tramo, en el tiempo de la IMU
-            ri = A.frecuencia_imu(t, acc, ventana=(rv["t_inicio_s"] + d, rv["t_fin_s"] + d))
+            if self.chk_giros.isChecked() and gyr is not None:
+                # los giros se detectan con el giroscopio de la IMU y se sacan de las dos señales
+                rv, ri, detalle = A.frecuencias_sin_giros(t, acc, gyr, pts, fps, (t0, t1), d)
+            else:
+                rv = A.frecuencia_video(pts, fps, ventana=(t0, t1))
+                # el mismo tramo, en el tiempo de la IMU
+                ri = A.frecuencia_imu(t, acc, ventana=(rv["t_inicio_s"] + d, rv["t_fin_s"] + d))
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "No se pudo calcular", str(e))
             return
@@ -1436,6 +1465,8 @@ class PestanaProcesar(QtWidgets.QWidget):
             "eje_vertical_imu": ri["eje_vertical"], "desfase_s": d, "t0_video_s": t0, "t1_video_s": t1, "fps": fps,
             "valida": bool(rv["valida"] and not ri["descartada"]),
             "riesgo_camara": rv["frec_dominante_hz"] < A.UMBRAL_RIESGO_HZ, "riesgo_imu": ri["frec_dominante_hz"] < A.UMBRAL_RIESGO_HZ,
+            "n_giros": detalle["n_giros"], "duracion_recta_s": detalle["duracion_recta_s"],
+            "tramos_rectos_video_s": json.dumps(detalle["tramos_rectos_video_s"]),
             "procesado": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         (self.carpeta / "resultado.json").write_text(json.dumps(fila, indent=2, ensure_ascii=False, default=float), encoding="utf-8")
@@ -1460,16 +1491,23 @@ class PestanaProcesar(QtWidgets.QWidget):
             f"{' · corregida por la regla de errores gruesos' if rv['corregida'] else ''}<br>"
             f"<b>IMU:</b> {ri['frec_dominante_hz']:.3f} Hz (eje {ri['eje_vertical']})"
             f"{' · corregida' if ri['corregida'] else ''}<br>"
-            f"<b>Diferencia:</b> {fila['diferencia_hz']:+.3f} Hz · tramo {rv['duracion_s']:.1f} s · "
+            f"<b>Diferencia:</b> {fila['diferencia_hz']:+.3f} Hz · "
+            + (f"{detalle['n_giros']} giro(s) excluido(s), {rv['duracion_s']:.1f} s de tramo recto · "
+               if detalle["n_giros"] else f"tramo {rv['duracion_s']:.1f} s · ") +
             f"cuadros perdidos {rv['pct_cuadros_perdidos']:.1f} %<br>"
             f"<b>{'Válida' if fila['valida'] else 'NO válida'}</b> · {guardado}{aviso}")
         # espectros
         try:
-            _, vimu, _ = A.senal_imu(t, acc, (rv["t_inicio_s"] + d, rv["t_fin_s"] + d))
-            f, p = A.welch(vimu, A.FS_IMU); m = f <= 4
+            if detalle.get("segmentos_imu"):          # los mismos tramos rectos que se usaron en el cálculo
+                f, p, _ = A.espectro_segmentos(detalle["segmentos_imu"], A.FS_IMU)
+                f2, p2, _ = A.espectro_segmentos(detalle["segmentos_video"], fps)
+            else:
+                _, vimu, _ = A.senal_imu(t, acc, (rv["t_inicio_s"] + d, rv["t_fin_s"] + d))
+                f, p = A.welch(vimu, A.FS_IMU)
+                _, yv, _ = A.senal_cadera(pts, fps, (t0, t1))
+                f2, p2 = A.welch(yv, fps)
+            m = f <= 4; m2 = f2 <= 4
             self.e_imu.setData(f[m], p[m] / p[m].max())
-            _, yv, _ = A.senal_cadera(pts, fps, (t0, t1))
-            f2, p2 = A.welch(yv, fps); m2 = f2 <= 4
             self.e_vid.setData(f2[m2], p2[m2] / p2[m2].max())
         except Exception:
             pass
