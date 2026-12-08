@@ -8,7 +8,7 @@ El proyecto principal (Etapa 1, informes, notebooks y plan de la Etapa 2) está 
 contiene solo el software de captura y procesamiento; no contiene datos de personas.
 
 **Descargas listas para usar:** [última versión](https://github.com/diegobustos-code/imu-marcha-app/releases/latest)
-(app de Windows, APK de Android y firmware).
+(app de Windows, APK de Android y firmware). Lo que cambió en cada una está en [Versiones publicadas](#versiones-publicadas).
 
 | Carpeta | Qué es |
 |---|---|
@@ -231,6 +231,33 @@ archivos empiezan con el nombre de la sesión, para que el video y los datos se 
 (hora de llegada de cada paquete), `sesion.json` (con el largo del recorrido, `largo_m`, y la posición al partir,
 `inicio_posicion`), y después del procesamiento `puntos_video.csv` y `resultado.json`.
 Todas las sesiones procesadas se reúnen en `resultados_etapa2.csv`.
+
+## Versiones publicadas
+
+Cada cambio que llega a `main` compila y publica sola una versión nueva en
+[Releases](https://github.com/diegobustos-code/imu-marcha-app/releases), con la app de Windows, la APK y el firmware.
+Algunos números no existen porque esa compilación no se publicó, y dos versiones seguidas pueden traer lo mismo
+cuando solo cambió el README. La columna «Actualizar» dice qué hay que reinstalar respecto de la versión anterior.
+
+| Versión | Fecha | Qué cambió | Actualizar |
+|---|---|---|---|
+| v33 | 08-12-2026 | Al detener (botón o PC), la IMU y las cámaras paran a la vez, antes de las descargas; antes la IMU seguía grabando mientras se bajaba el video. | Windows |
+| v32 | 08-12-2026 | Procesar: el desfase IMU–video sale de los relojes guardados en `sesion.json`; los saltos solo lo afinan. Antes los pasos fuertes se tomaban como saltos y el desfase quedaba corrido 4 a 7 s. Avisa si un resultado antiguo tenía el desfase corrido. | Windows (y volver a calcular las sesiones) |
+| v30 y v31 | 08-12-2026 | Concordancia: selector entre resultados del estudio y de las pruebas. Registro: panel con desplazamiento para pantallas de 1080 px. | Windows |
+| v29 | 08-12-2026 | README (botón con pitidos, `/aviso` con pitido, largo y posición en `sesion.json`). Los programas son los de la v28. | — |
+| v28 | 08-12-2026 | Firmware 2.4: pitido largo cuando todo graba (señal para partir), dos cortos al terminar bien y tres graves si hay que revisar. Largo del recorrido y posición al partir (de pie o sentado, para TUG y 5xSTS) en Windows y en la pestaña Receptor de Android. | Firmware, Windows y APK |
+| v25 | 08-12-2026 | Firmware 2.3: el archivo de continuación tras un reinicio (`_contN`) no se puede bajar ni borrar mientras graba. La sesión con reinicio queda para repetir, y el resumen cuenta las muestras en el tope del sensor. | Firmware y Windows |
+| v24 | 04-12-2026 | Firmware 2.2: iniciar y detener el registro completo (IMU, cámaras y PC) manteniendo apretado 1 s el botón de la IMU. | Firmware y Windows |
+| v22 y v23 | 04-12-2026 | Cámara: elegir la delantera o la trasera (desde el celular o el PC), tamaño del video (normal, liviano o mínimo) y sin falsa alerta al detener. | APK y Windows |
+| v21 | 03-12-2026 | Firmware 2.1: video y datos con el nombre de la sesión, memoria liberada solo después de verificar la copia, registros de estudio o de prueba. | Firmware y Windows |
+| v20 | 03-12-2026 | Condiciones de las pruebas del protocolo (TUG, SPPB, TAU, 5xSTS). | Windows |
+| v19 | 01-12-2026 | Firmware 2.0: envío directo al PC, red por router o directa sin recompilar, ahorro de batería. | Firmware y Windows |
+| v18 | 01-12-2026 | Celular como cámara: graba con el nombre de la sesión y el PC baja el video. | APK y Windows |
+| v14 a v16 | 15-11-2026 | Android: modo remoto y corrección de textos. Windows: enciende solos los celulares, botón Descartar. README con la declaración de uso de IA. | APK y Windows |
+| v10 y v11 | 15-11-2026 | Interfaz de Windows con iconos y tema claro u oscuro; diagnóstico del error 10013 del puerto 5005. | Windows |
+| v8 y v9 | 15-11-2026 | Manejo de fallas: diario en el PC, recuperación de sesiones, respaldos pendientes con reintentos, reanudación tras un reinicio y servicio en primer plano en Android. | Todo |
+| v4 a v7 | 15-11-2026 | Primera versión completa: firmware único con control remoto y respaldo, app de Windows (registro, procesamiento de video y concordancia), estado de sincronía y marca de sincronización. | Todo |
+| apk-2 y apk-3 | 15-11-2026 | Primeras APK publicadas (compatibilidad, emisor y receptor). | APK |
 
 ## Compilación
 
