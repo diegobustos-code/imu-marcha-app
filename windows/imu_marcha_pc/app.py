@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -139,6 +140,13 @@ class PestanaRegistro(QtWidgets.QWidget):
                                   "equipo no está listo, no inicia y la IMU lo muestra en naranja.")
         self.chk_boton.toggled.connect(lambda v: configuracion().setValue("boton", "true" if v else "false"))
         v.addWidget(self.chk_boton)
+        self.chk_pitidos = QtWidgets.QCheckBox("Pitar en la IMU al iniciar (señal para caminar) y al terminar")
+        self.chk_pitidos.setChecked(cfg.value("pitidos", "true") in (True, "true"))
+        self.chk_pitidos.setToolTip("Con firmware 2.4 en el M5StickS3 o el Plus2: un pitido largo cuando la IMU, el PC y "
+                                    "las cámaras ya están grabando; dos cortos si al terminar quedó todo OK y tres graves "
+                                    "si hay que revisar el PC. Útil para hacer las pruebas solo, con la IMU puesta.")
+        self.chk_pitidos.toggled.connect(lambda v: configuracion().setValue("pitidos", "true" if v else "false"))
+        v.addWidget(self.chk_pitidos)
         self.lbl_sinc = QtWidgets.QLabel("Esperando equipos… Conecta el PC a la red IMU-Marcha o inicia el simulador.")
         self.lbl_sinc.setWordWrap(True)
         v.addWidget(self.lbl_sinc)
@@ -534,6 +542,9 @@ class PestanaRegistro(QtWidgets.QWidget):
         except Exception:
             pass
 
+    def pitido_error(self):
+        return "revisar" if self.chk_pitidos.isChecked() else None
+
     def alternar(self, desde_boton=None):
         """Inicia o detiene el registro. desde_boton: la IMU cuyo botón lo pidió; en ese caso no se abre ninguna
         ventana (nadie está frente al PC): si algo no está listo no inicia, y si la sesión ya existe sube la
@@ -552,7 +563,7 @@ class PestanaRegistro(QtWidgets.QWidget):
                     problemas.append(f"• {eq.nombre}: " + "; ".join(motivos))
             if problemas and desde_boton is not None:
                 self.escribir("Botón de la IMU: no se inició porque hay equipos que no están listos:\n" + "\n".join(problemas))
-                RG.avisar_equipo(desde_boton.ip, "PC: equipos no listos", ok=False)
+                RG.avisar_equipo(desde_boton.ip, "PC: equipos no listos", ok=False, pitido=self.pitido_error())
                 return
             if problemas:
                 r = QtWidgets.QMessageBox.question(
@@ -569,7 +580,7 @@ class PestanaRegistro(QtWidgets.QWidget):
                     destino = carpeta_sesion(self.ed_base.text(), self.ed_part.text(), s, self.tipo())
             if destino.exists() and any(destino.iterdir()):
                 if desde_boton is not None:
-                    RG.avisar_equipo(desde_boton.ip, "PC: sesion ya existe", ok=False)
+                    RG.avisar_equipo(desde_boton.ip, "PC: sesion ya existe", ok=False, pitido=self.pitido_error())
                     return
                 r = QtWidgets.QMessageBox.question(self, "La sesión ya existe",
                                                    f"{destino}\nya tiene archivos. ¿Sobrescribir?")
@@ -581,14 +592,15 @@ class PestanaRegistro(QtWidgets.QWidget):
             try:
                 self.registro = Registro(eqs, self.ed_base.text(), self.ed_part.text(), self.cb_cond.currentText(),
                                          self.sp_rep.value(), self.ed_notas.text(), tipo=self.tipo(),
-                                         liberar=self.chk_liberar.isChecked())
+                                         liberar=self.chk_liberar.isChecked(), pitidos=self.chk_pitidos.isChecked())
                 self.registro.iniciar()
+                threading.Thread(target=self.registro.avisar_inicio, daemon=True).start()
             except Exception as e:
                 if desde_boton is None:
                     QtWidgets.QMessageBox.critical(self, "No se pudo iniciar", str(e))
                 else:
                     self.escribir(f"Botón de la IMU: no se pudo iniciar ({e}).")
-                    RG.avisar_equipo(desde_boton.ip, "PC: no se pudo iniciar", ok=False)
+                    RG.avisar_equipo(desde_boton.ip, "PC: no se pudo iniciar", ok=False, pitido=self.pitido_error())
                 self.registro = None
                 return
             self.inicio = time.time()

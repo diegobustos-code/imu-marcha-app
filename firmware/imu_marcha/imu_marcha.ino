@@ -33,6 +33,10 @@
 //      - sin PC, graba o detiene un respaldo local (boton_<segundos>.bin), como antes.
 //  10. Versión 2.3: el archivo que se está escribiendo queda protegido aunque sea una continuación
 //      (<sesion>_contN.bin después de un reinicio): /archivo y /borrar responden 409 mientras graba.
+//  11. Versión 2.4: pitidos para quien hace la prueba solo, con la IMU en la espalda (solo los Stick):
+//      el PC pide por /aviso?pitido=inicio un pitido largo cuando todo está grabando (señal para empezar
+//      a caminar), pitido=ok (dos cortos) al terminar bien y pitido=revisar (tres graves) si hay que
+//      mirar el PC. Sin PC, el botón también pita al iniciar y al detener el respaldo local.
 //
 // Arduino IDE: paquete "esp32" de Espressif; para los Stick, además la biblioteca M5Unified.
 // Esquema de particiones: elegir uno con espacio para archivos (por ejemplo "8M with spiffs").
@@ -59,9 +63,10 @@ const char*    CLAVE_EXISTENTE = "";
 const uint16_t PUERTO_DATOS  = 5005;
 const uint16_t PUERTO_CONTROL = 8080;
 const int      POR_PAQUETE   = 10;
-const char*    VERSION       = "2.3";
+const char*    VERSION       = "2.4";
 const uint32_t CPU_MHZ       = 80;               // 80 MHz basta para 100 Hz + WiFi y gasta menos que 240
 const uint8_t  BRILLO        = 60;               // 0 a 255
+const uint8_t  VOLUMEN       = 200;              // pitidos (0 a 255)
 const uint32_t PANTALLA_MS   = 20000;            // la pantalla se apaga sola después de esto
 const uint32_t SUSCRIPCION_MS = 15000;           // una suscripción vence si no se renueva
 const int      MAX_SUSCRIPTORES = 4;
@@ -95,6 +100,11 @@ int      nArchivos = 0;               // respaldos .bin guardados en la memoria
 String   aviso = "";                  // último aviso del PC (por ejemplo, sesión guardada y verificada)
 bool     avisoOk = true;
 uint32_t avisoHora = 0;
+// pitidos pendientes: frecuencia (Hz), duración (ms) y pausa después (ms); se tocan desde loop() sin bloquear
+struct Nota { uint16_t hz, ms, pausa; };
+Nota     notas[4];
+uint8_t  nNotas = 0, iNota = 0;
+uint32_t proximaNota = 0;
 uint32_t botonPedidos = 0;            // veces que se pidió al PC iniciar o detener con el botón
 volatile uint32_t descartados = 0;    // paquetes que no cupieron en la cola
 String   sesion = "";
@@ -110,6 +120,7 @@ const char* MARCA_GRABANDO = "/grabando.txt";   // existe mientras hay una graba
 
 IPAddress miIP();
 void despertarPantalla(uint32_t ms = PANTALLA_MS);
+void pitar(const String& tipo);
 void ajustarReposoWifi();
 
 // ---------------------------------------------------------------- lectura del sensor
@@ -418,11 +429,31 @@ void configurarServidor() {
     if (aviso.length() > 60) aviso = aviso.substring(0, 60);
     avisoOk = servidor.arg("ok") != "0";
     avisoHora = millis();
+    pitar(servidor.arg("pitido"));             // firmware 2.4: "inicio", "ok" o "revisar"; vacío = sin pitido
     despertarPantalla(10000);
     responder(200, "{\"ok\":true}");
   });
   servidor.onNotFound([] { responder(404, "{\"error\":\"ruta desconocida\"}"); });
   servidor.begin();
+}
+
+// ---------------------------------------------------------------- pitidos
+void pitar(const String& tipo) {
+  if (tipo == "inicio")       { notas[0] = {2400, 700, 0}; nNotas = 1; }                    // largo: a caminar
+  else if (tipo == "ok")      { notas[0] = {1800, 120, 90}; notas[1] = {2400, 160, 0}; nNotas = 2; }
+  else if (tipo == "revisar") { notas[0] = {700, 220, 120}; notas[1] = {700, 220, 120}; notas[2] = {700, 220, 0}; nNotas = 3; }
+  else return;
+  iNota = 0;
+  proximaNota = millis();
+}
+
+void tocarNotas() {
+#ifdef EQUIPO_M5STICK
+  if (iNota >= nNotas || (int32_t)(millis() - proximaNota) < 0) return;
+  M5.Speaker.tone(notas[iNota].hz, notas[iNota].ms);
+  proximaNota = millis() + notas[iNota].ms + notas[iNota].pausa;
+  iNota++;
+#endif
 }
 
 // ---------------------------------------------------------------- red
@@ -597,6 +628,7 @@ void setup() {
   forzarDirecto = M5.BtnA.isPressed();   // botón apretado al encender: modo directo en este encendido
   M5.BtnA.setHoldThresh(1000);           // 1 s apretado = iniciar o detener
   nombreEquipo = (M5.getBoard() == m5::board_t::board_M5StickCPlus2) ? "M5StickC Plus2" : "M5StickS3";
+  M5.Speaker.setVolume(VOLUMEN);
   if (!M5.Imu.isEnabled()) {
     M5.Display.println("IMU ERROR");
   }
@@ -666,8 +698,8 @@ void loop() {
       enviarFaro();
       ultimoFaro = millis();
     } else {                                              // sin PC: respaldo local, como antes
-      if (grabando) detenerGrabacion();
-      else iniciarGrabacion("boton_" + String(millis() / 1000));
+      if (grabando) { detenerGrabacion(); pitar("ok"); }
+      else { iniciarGrabacion("boton_" + String(millis() / 1000)); pitar("inicio"); }
     }
   }
   if (bateria >= 0 && bateria < 15 && !pantallaEncendida) {
@@ -675,6 +707,7 @@ void loop() {
     if (millis() - ultimoAviso > 60000) { ultimoAviso = millis(); despertarPantalla(5000); }
   }
 #endif
+  tocarNotas();
   static uint32_t ultimaPantalla = 0;
   if (millis() - ultimaPantalla > 1000) { ultimaPantalla = millis(); mostrarPantalla(); apagarPantallaSiCorresponde(); }
   delay(1);

@@ -767,10 +767,14 @@ def procesar_pendientes(base, equipos_activos, mensajes=None):
 
 
 # ---------------------------------------------------------------- memoria de los equipos
-def avisar_equipo(ip, texto, ok=True):
-    """Muestra un aviso en la pantalla de la IMU (firmware 2.1; los anteriores lo ignoran)."""
+def avisar_equipo(ip, texto, ok=True, pitido=None):
+    """Muestra un aviso en la pantalla de la IMU (firmware 2.1; los anteriores lo ignoran). pitido: "inicio",
+    "ok" o "revisar" (firmware 2.4 en los Stick; los anteriores no pitan)."""
+    args = {"txt": texto[:60], "ok": "1" if ok else "0"}
+    if pitido:
+        args["pitido"] = pitido
     try:
-        pedir(ip, "/aviso?" + urllib.parse.urlencode({"txt": texto[:60], "ok": "1" if ok else "0"}), timeout=2)
+        pedir(ip, "/aviso?" + urllib.parse.urlencode(args), timeout=2)
     except Exception:  # noqa: BLE001
         pass
 
@@ -881,10 +885,13 @@ def finalizar(carpeta, equipos_info, meta, mensajes, progreso=lambda t: None, re
     for info in equipos_info:
         if info.get("tipo") != "camara" and info.get("control"):
             e = next((x for x in resumen if x["etiqueta"] == info["etiqueta"]), {})
+            pitar = meta.get("pitidos", False)
             if meta["todo_ok"]:
-                avisar_equipo(info["ip"], f"OK {meta['sesion']}" + (" (borrado)" if e.get("liberado_en_equipo") else ""))
+                avisar_equipo(info["ip"], f"OK {meta['sesion']}" + (" (borrado)" if e.get("liberado_en_equipo") else ""),
+                              pitido="ok" if pitar else None)
             else:
-                avisar_equipo(info["ip"], f"REVISAR {meta['sesion']} en el PC", ok=False)
+                avisar_equipo(info["ip"], f"REVISAR {meta['sesion']} en el PC", ok=False,
+                              pitido="revisar" if pitar else None)
     return meta
 
 
@@ -947,10 +954,12 @@ class Registro:
     marcada con en_curso.json hasta que termina bien, las órdenes se reintentan, y si un respaldo no se
     puede bajar queda en pendientes.json para descargarlo cuando el equipo vuelva."""
 
-    def __init__(self, equipos, base, participante, condicion, repeticion, notas="", tipo="estudio", liberar=True):
+    def __init__(self, equipos, base, participante, condicion, repeticion, notas="", tipo="estudio", liberar=True,
+                 pitidos=False):
         self.equipos = equipos
         self.tipo = tipo
         self.liberar = liberar
+        self.pitidos = pitidos
         self.base = Path(base)
         self.participante = limpiar(participante)
         self.condicion = condicion
@@ -966,7 +975,7 @@ class Registro:
         return {"sesion": self.sesion, "participante": self.participante, "condicion": self.condicion,
                 "repeticion": self.repeticion, "notas": self.notas, "base": str(self.base),
                 "inicio": self.inicio.isoformat(timespec="seconds"), "fs_hz": P.FS,
-                "tipo": self.tipo, "liberar": self.liberar}
+                "tipo": self.tipo, "liberar": self.liberar, "pitidos": self.pitidos}
 
     def iniciar(self):
         self.carpeta.mkdir(parents=True, exist_ok=True)
@@ -1000,6 +1009,16 @@ class Registro:
                     pedir_reintentando(eq.ip, "/inicio?sesion=" + urllib.parse.quote(self.sesion), intentos=3, timeout=2)
                 except Exception as e:  # noqa: BLE001
                     self.mensajes.append(f"{eq.nombre}: no respondió a /inicio ({e}); se guarda solo lo recibido.")
+
+    def avisar_inicio(self):
+        """Cuando todo quedó grabando, la IMU pita largo: es la señal para empezar a caminar (firmware 2.4).
+        Si una cámara o un equipo no partió, pita grave tres veces y muestra qué revisar."""
+        ok = not self.mensajes
+        texto = "GRABANDO: a caminar" if ok else "REVISAR: " + self.mensajes[0]
+        for eq, info in zip(self.equipos, self.infos):
+            if info.get("tipo") != "camara" and info.get("control"):
+                avisar_equipo(eq.ip, texto, ok=ok, pitido=("inicio" if ok else "revisar") if self.pitidos else None)
+        return ok
 
     def _cerrar_diarios(self):
         for eq in self.equipos:

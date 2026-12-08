@@ -32,10 +32,13 @@ def test_boton_inicia_y_detiene(tmp_path):
         sim.apretar_boton()
         assert esperar(5, lambda: reg.registro is not None), "el botón no inició el registro"
         assert sim.grabando
+        assert esperar(5, lambda: sim.pitidos == ["inicio"]), sim.pitidos   # pitido largo: a caminar
+        assert sim.aviso[0].startswith("GRABANDO")
         esperar(4, lambda: False)
         sim.apretar_boton()
         assert esperar(30, lambda: reg.registro is None and not reg.lbl_ok.isHidden()), reg.log.toPlainText()
         assert "Todo OK" in reg.lbl_ok.text()
+        assert esperar(5, lambda: sim.pitidos == ["inicio", "ok"]), sim.pitidos
         assert (tmp_path / "d" / "_pruebas").exists()
     finally:
         sim.detener()

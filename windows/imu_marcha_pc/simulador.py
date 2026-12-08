@@ -33,6 +33,7 @@ class SimuladorEquipo:
         self.grabando = False
         self.sesion = ""
         self.aviso = None              # último /aviso del PC (texto, ok)
+        self.pitidos = []              # pitidos pedidos por el PC (firmware 2.4)
         self.boton = 0                 # veces que se mantuvo apretado el botón con un PC conectado
         self.archivo = None
         self.bytes = 0
@@ -230,6 +231,8 @@ class SimuladorEquipo:
                     self.enviar(200 if ok else 404, {"ok": ok})
                 elif u.path == "/aviso":                 # firmware 2.1: aviso del PC en la pantalla
                     sim.aviso = (q.get("txt", ""), q.get("ok", "1") != "0")
+                    if q.get("pitido"):
+                        sim.pitidos.append(q["pitido"])
                     self.enviar(200, {"ok": True})
                 else:
                     self.enviar(404, {"error": "ruta desconocida"})
