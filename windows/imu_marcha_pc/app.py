@@ -841,7 +841,15 @@ class PestanaRegistro(QtWidgets.QWidget):
         eq = lista[fila]
         est = eq.estado or {}
         if est.get("camara") == "usb":                  # la cámara USB se configura en «Cámaras USB…»
-            VentanaCamarasUSB(self).exec()
+            menu = QtWidgets.QMenu(self)
+            a_ver = menu.addAction("Ver lo que ve la cámara…")
+            a_cfg = menu.addAction("Configurar cámaras USB…")
+            elegida = menu.exec(self.tabla.viewport().mapToGlobal(punto))
+            cam = next((c for c in self.usb.activas.values() if c.ip == eq.ip), None)
+            if elegida is a_ver and cam is not None:
+                VentanaVistaUSB(self, cam).exec()
+            elif elegida is a_cfg:
+                VentanaCamarasUSB(self).exec()
             return
         menu = QtWidgets.QMenu(self)
         opciones = [("Usar la cámara delantera", "lente=delantera", est.get("camara") == "delantera"),
@@ -1617,8 +1625,11 @@ class VentanaCamarasUSB(QtWidgets.QDialog):
         self.btn_buscar = QtWidgets.QPushButton(E.icono("actualizar"), " Buscar cámaras")
         self.btn_buscar.clicked.connect(self.buscar)
         self.btn_ok = QtWidgets.QPushButton("Aplicar"); self.btn_ok.clicked.connect(self.aplicar)
+        self.btn_ver = QtWidgets.QPushButton(E.icono("camara"), " Ver lo que ve la cámara")
+        self.btn_ver.setToolTip("Imagen en vivo para ubicar la cámara, con aviso de si se ve el cuerpo completo")
+        self.btn_ver.clicked.connect(self.ver)
         b = QtWidgets.QPushButton("Cerrar"); b.clicked.connect(self.close)
-        h.addWidget(self.btn_buscar); h.addStretch(); h.addWidget(self.btn_ok); h.addWidget(b)
+        h.addWidget(self.btn_buscar); h.addWidget(self.btn_ver); h.addStretch(); h.addWidget(self.btn_ok); h.addWidget(b)
         lay.addLayout(h)
         self.filas = []                                # (índice, texto, posición, calidad, activa)
         for i, cam in sorted(self.reg.usb.activas.items()):
@@ -1626,6 +1637,15 @@ class VentanaCamarasUSB(QtWidgets.QDialog):
         self.pintar()
         if not self.filas:
             self.buscar()
+
+    def ver(self):
+        activas = self.reg.usb.activas
+        if not activas:
+            self.lbl.setText("Primero activa una cámara (márcala y toca Aplicar).")
+            return
+        r = self.tabla.currentRow()
+        i = self.filas[r][0] if 0 <= r < len(self.filas) and self.filas[r][0] in activas else sorted(activas)[0]
+        VentanaVistaUSB(self, activas[i]).exec()
 
     def pintar(self):
         self.tabla.setRowCount(len(self.filas))
@@ -1703,6 +1723,76 @@ class VentanaCamarasUSB(QtWidgets.QDialog):
                       for r, (i, t, *_x) in enumerate(self.filas)]
         self.pintar()
         self.btn_ok.setEnabled(True); self.btn_buscar.setEnabled(True)
+
+
+class VentanaVistaUSB(QtWidgets.QDialog):
+    """Imagen en vivo de una cámara USB para ubicarla. Encima dibuja el esqueleto que ve MediaPipe y dice si
+    entra el cuerpo completo. No graba nada; mientras hay un registro en curso no muestra imagen."""
+
+    def __init__(self, padre, cam):
+        super().__init__(padre)
+        self.cam = cam
+        self.setWindowTitle(f"{cam.nombre} · {cam.posicion} · {cam.resolucion}")
+        self.resize(760, 560)
+        lay = QtWidgets.QVBoxLayout(self)
+        self.img = QtWidgets.QLabel("Esperando imagen…"); self.img.setAlignment(QtCore.Qt.AlignCenter)
+        self.img.setMinimumSize(640, 400); lay.addWidget(self.img, 1)
+        self.estado = QtWidgets.QLabel(""); self.estado.setWordWrap(True)
+        self.estado.setStyleSheet("font-size:14px;font-weight:600"); lay.addWidget(self.estado)
+        ayuda = QtWidgets.QLabel("Párate donde empieza y donde termina el tramo que se va a analizar: en los dos "
+                                 "puntos debería decir «Cuerpo completo». La cámara va a la altura de la cadera "
+                                 "(≈ 1 m), en trípode y sin luz fuerte detrás de la persona.")
+        ayuda.setWordWrap(True); lay.addWidget(ayuda)
+        self.chk_mp = QtWidgets.QCheckBox("Revisar con MediaPipe si se ve el cuerpo completo")
+        self.chk_mp.setChecked(ruta_modelo() is not None); lay.addWidget(self.chk_mp)
+        b = QtWidgets.QPushButton("Cerrar"); b.clicked.connect(self.close); lay.addWidget(b, 0, QtCore.Qt.AlignRight)
+        self.revisor, self.ult_rev, self.resultado = None, 0.0, None
+        self.timer = QtCore.QTimer(self); self.timer.timeout.connect(self.actualizar); self.timer.start(150)
+
+    def actualizar(self):
+        import cv2
+        if self.cam.grabando:
+            self.img.setText("La cámara está grabando un registro: la vista vuelve al terminar.")
+            return
+        jpg = self.cam.vista(0.5)
+        if not jpg:
+            return
+        bgr = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        if bgr is None:
+            return
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        if self.chk_mp.isChecked() and time.time() - self.ult_rev > 0.6:
+            self.ult_rev = time.time()
+            try:
+                if self.revisor is None:
+                    modelo = ruta_modelo()
+                    self.revisor = A.RevisorEncuadre(modelo) if modelo else None
+                self.resultado = self.revisor.revisar(rgb) if self.revisor else None
+            except Exception as e:  # noqa: BLE001
+                self.resultado = {"persona": False, "puntos": [], "texto": f"MediaPipe no disponible: {e}"}
+        h, w = rgb.shape[:2]
+        if self.chk_mp.isChecked() and self.resultado:
+            pts = self.resultado.get("puntos") or []
+            color = (40, 170, 90) if self.resultado.get("completo") else (230, 120, 30)
+            for a_, b_ in A.RevisorEncuadre.UNIONES:
+                if a_ < len(pts) and b_ < len(pts) and pts[a_][2] > 0.3 and pts[b_][2] > 0.3:
+                    cv2.line(rgb, (int(pts[a_][0] * w), int(pts[a_][1] * h)), (int(pts[b_][0] * w), int(pts[b_][1] * h)),
+                             color, 3)
+            ok = self.resultado.get("completo")
+            self.estado.setText(("✓ " if ok else "⚠ ") + self.resultado["texto"])
+            self.estado.setStyleSheet(f"font-size:14px;font-weight:600;color:{'#1a7f37' if ok else '#B26B00'}")
+        elif not self.chk_mp.isChecked():
+            self.estado.setText("")
+        cv2.line(rgb, (w // 2, 0), (w // 2, h), (200, 200, 200), 1)            # guía: centro de la imagen
+        qimg = QtGui.QImage(rgb.data, w, h, 3 * w, QtGui.QImage.Format_RGB888).copy()
+        self.img.setPixmap(QtGui.QPixmap.fromImage(qimg).scaled(self.img.size(), QtCore.Qt.KeepAspectRatio,
+                                                                 QtCore.Qt.SmoothTransformation))
+
+    def closeEvent(self, e):
+        self.timer.stop()
+        if self.revisor is not None:
+            self.revisor.cerrar()
+        super().closeEvent(e)
 
 
 class VentanaLote(QtWidgets.QDialog):

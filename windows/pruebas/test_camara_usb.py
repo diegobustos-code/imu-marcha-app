@@ -63,3 +63,19 @@ def test_camara_usb_graba_con_la_imu(tmp_path):
     assert cap.isOpened() and int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == info["cuadros"]
     cap.release()
     assert not list((tmp_path / "usb").glob("*.mp4"))               # memoria temporal liberada
+
+
+def test_vista_previa_y_no_mientras_graba(tmp_path):
+    fuente = video_de_prueba(tmp_path / "fuente.mp4")
+    cam = CamaraUSB(str(fuente), ip="127.0.0.28", carpeta=tmp_path / "usb").iniciar()
+    try:
+        jpg = cam.vista(2)
+        assert jpg and jpg[:2] == b"\xff\xd8"                        # un JPEG
+        img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+        assert img.shape[1] <= 640
+        cam.iniciar_grabacion("P09_normal_1")
+        assert cam.grabando and cam.vista(0.5) is None               # grabando: no se pide imagen
+        cam.detener_grabacion()
+        assert cam.vista(2)
+    finally:
+        cam.detener()

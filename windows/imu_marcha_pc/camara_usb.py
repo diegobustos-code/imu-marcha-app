@@ -72,7 +72,7 @@ def listar_camaras(maximo=5, ocupadas=()):
     return encontradas
 
 
-def _proceso_captura(fuente, ancho, alto, fps, ordenes, respuestas):
+def _proceso_captura(fuente, ancho, alto, fps, ordenes, respuestas, vistas=None):
     """Proceso aparte: lee cuadros todo el tiempo y los escribe solo mientras hay una grabación abierta."""
     import cv2
     cap = abrir(fuente, ancho, alto, fps)
@@ -104,6 +104,17 @@ def _proceso_captura(fuente, ancho, alto, fps, ordenes, respuestas):
                     respuestas.put(("error", "no se pudo crear el archivo de video"))
                 else:
                     respuestas.put(("grabando", None))
+            elif orden[0] == "vista" and vistas is not None and escritor is None and cuadro is not None:
+                # imagen chica para ubicar la cámara; mientras graba no se pide (no le quita tiempo al video)
+                h0, w0 = cuadro.shape[:2]
+                esc = min(1.0, 640 / w0)
+                chico = cv2.resize(cuadro, (int(w0 * esc), int(h0 * esc))) if esc < 1 else cuadro
+                ok_j, jpg = cv2.imencode(".jpg", chico, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                if ok_j:
+                    try:
+                        vistas.put_nowait(jpg.tobytes())
+                    except queue.Full:
+                        pass
             elif orden[0] == "parar":
                 if escritor is not None:
                     escritor.release()
@@ -148,6 +159,7 @@ class CamaraUSB(SimuladorCamara):
         self.proceso = None
         self.ordenes = None
         self.respuestas = None
+        self.vistas = None
         self.lente = "usb"
 
     # ---- proceso de captura
@@ -166,9 +178,10 @@ class CamaraUSB(SimuladorCamara):
 
     def iniciar(self):
         ctx = mp.get_context("spawn")
-        self.ordenes, self.respuestas = ctx.Queue(), ctx.Queue()
+        self.ordenes, self.respuestas, self.vistas = ctx.Queue(), ctx.Queue(), ctx.Queue(maxsize=2)
         self.proceso = ctx.Process(target=_proceso_captura, daemon=True,
-                                   args=(self.fuente, self.ancho, self.alto, self.fps, self.ordenes, self.respuestas))
+                                   args=(self.fuente, self.ancho, self.alto, self.fps, self.ordenes, self.respuestas,
+                                         self.vistas))
         self.proceso.start()
         tipo, dato = self._esperar({"lista"}, 25)
         if tipo != "lista":
@@ -192,6 +205,21 @@ class CamaraUSB(SimuladorCamara):
         finally:
             self.lista = False
             super().detener()
+
+    def vista(self, espera_s=1.0):
+        """Último cuadro como JPEG (máx. 640 px de ancho) para ubicar la cámara. None si está grabando."""
+        if self.grabando or not self.lista or self.vistas is None:
+            return None
+        try:
+            while True:                                    # descarta imágenes viejas
+                self.vistas.get_nowait()
+        except queue.Empty:
+            pass
+        self.ordenes.put(("vista",))
+        try:
+            return self.vistas.get(timeout=espera_s)
+        except queue.Empty:
+            return None
 
     # ---- lo mismo que responde el celular
     def estado(self):

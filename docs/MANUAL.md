@@ -3,7 +3,7 @@
 Guía técnica y operativa para el uso del sistema de medición sincronizada de marcha (sensor inercial lumbar,
 aplicación de escritorio Windows y aplicación móvil Android).
 
-*Firmware 2.5 y aplicaciones publicadas desde diciembre de 2026 (v51 o posterior) · Etapa 2: Registro y validación*
+*Firmware 2.5 y aplicaciones publicadas desde diciembre de 2026 (v52 o posterior) · Etapa 2: Registro y validación*
 
 Este manual explica cómo operar el sistema de medición del Proyecto 1: la unidad inercial (IMU) ubicada en la
 zona lumbar, la aplicación de Windows y la aplicación de Android. Está redactado para que cualquier profesional
@@ -321,10 +321,19 @@ usan sin cambios.
 2. En la pestaña Registro, pulsa **Cámaras USB…** y luego **Buscar cámaras**.
 3. Marca la cámara, elige su **posición** (frontal, lateral u otra) y la **calidad**, y pulsa **Aplicar**.
 4. La cámara aparece en la tabla con «✓ listo». La app recuerda la elección y la vuelve a abrir la próxima vez.
+5. Para ubicarla, toca **Ver lo que ve la cámara** (o clic derecho sobre la cámara en la tabla). Muestra la imagen
+   en vivo y, con MediaPipe, dibuja el esqueleto y avisa si se ve el cuerpo completo, si falta la cabeza o los pies,
+   si la persona sale muy chica o si la imagen está girada. Párate donde empieza y donde termina el tramo que se va
+   a analizar: en los dos puntos debería decir «Cuerpo completo». Mientras se graba, la vista se pausa.
 
 ![Cámaras USB del PC](img/win_camaras_usb.png)
 
 *Figura 9. Ventana «Cámaras USB…»: cámaras encontradas, posición y calidad de cada una.*
+
+![Vista en vivo de la cámara USB](img/win_vista_usb.png)
+
+*Figura 10. Vista en vivo para ubicar la cámara (imagen difuminada en el manual). En este ejemplo la imagen sale
+girada y la app pide enderezar la cámara; con la cámara bien puesta el aviso dice «Cuerpo completo» en verde.*
 
 Ventajas: graba con el mismo reloj del PC que recibe la IMU y el video no se descarga por WiFi al terminar. Hay
 que considerar tres cosas:
@@ -343,7 +352,7 @@ pasada (6.1) o todas de una vez (6.4).
 
 ![Pestaña Procesar sesión](img/win_procesar_sentado.png)
 
-*Figura 10. Procesar sesión con una pasada que partió sentada: en morado el pararse y el volver a sentarse, en rojo
+*Figura 11. Procesar sesión con una pasada que partió sentada: en morado el pararse y el volver a sentarse, en rojo
 los giros, en gris el reposo. Abajo, los espectros de la IMU y de la cámara con los mismos tramos rectos.*
 
 ### 6.1 Paso a paso
@@ -372,7 +381,7 @@ que se camina de ida y vuelta.
 
 ![Disposición del pasillo corto](img/fig_pasillo.jpg)
 
-*Figura 11. Disposición en pasillo corto (5 a 8 m). El giroscopio detecta la rotación sobre el eje vertical durante
+*Figura 12. Disposición en pasillo corto (5 a 8 m). El giroscopio detecta la rotación sobre el eje vertical durante
 el giro de 180° y lo excluye (con 0,5 s de margen a cada lado), junto con los ratos de reposo inicial y final.*
 
 En el gráfico de procesamiento, los giros excluidos se ven en rojo y los ratos de reposo en gris. La frecuencia
@@ -388,7 +397,7 @@ pararse, el tronco se inclina sobre 60 °/s, y caminando no pasa de unos 40 °/s
 
 ![Pasada que parte sentada](img/fig_sentado.png)
 
-*Figura 12. Qué tramos entran al cálculo en una pasada que parte sentada.*
+*Figura 13. Qué tramos entran al cálculo en una pasada que parte sentada.*
 
 ### 6.4 Procesar todas las pasadas de una vez
 
@@ -407,7 +416,7 @@ ratos quietos ni el pararse. Al final queda una tabla con cada pasada: **válida
 
 ![Procesar todas las pasadas](img/win_lote.png)
 
-*Figura 13. Resultado de «Procesar todas las pasadas». En naranjo, las no válidas con su motivo; en Detalle, lo
+*Figura 14. Resultado de «Procesar todas las pasadas». En naranjo, las no válidas con su motivo; en Detalle, lo
 que la app corrigió sola.*
 
 ## 7. Concordancia cámara–IMU
@@ -417,7 +426,7 @@ análisis de Bland-Altman y el coeficiente de correlación intraclase (ICC).
 
 ![Pestaña Concordancia](img/win_concordancia.png)
 
-*Figura 14. Concordancia de las pruebas: resumen con los criterios del plan, tendencia del gráfico y separación
+*Figura 15. Concordancia de las pruebas: resumen con los criterios del plan, tendencia del gráfico y separación
 por posición al partir. Los triángulos son pasadas que partieron sentado; los cuadrados, pasadas grabadas antes de
 que la app guardara ese dato.*
 
@@ -620,4 +629,4 @@ solo en modo **Estudio**, siguiendo el protocolo de la Etapa 2 del repositorio
 
 ---
 
-*Manual escrito en diciembre de 2026, para el firmware 2.5 y las aplicaciones v51 o posteriores.*
+*Manual escrito en diciembre de 2026, para el firmware 2.5 y las aplicaciones v52 o posteriores.*

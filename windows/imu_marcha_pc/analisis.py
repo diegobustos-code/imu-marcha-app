@@ -165,6 +165,55 @@ def extraer_puntos(video, modelo, progreso=None, cancelar=None):
     return df
 
 
+class RevisorEncuadre:
+    """MediaPipe en una sola imagen, para ubicar la cámara: dice si se ve el cuerpo completo (cabeza a pies) y
+    devuelve los puntos para dibujar el esqueleto. Solo para la vista previa: no se usa en las mediciones."""
+    NARIZ, TOBILLO_IZQ, TOBILLO_DER = 0, 27, 28
+    UNIONES = [(11, 12), (11, 23), (12, 24), (23, 24), (11, 13), (13, 15), (12, 14), (14, 16),
+               (23, 25), (25, 27), (24, 26), (26, 28)]
+
+    def __init__(self, modelo):
+        from mediapipe.tasks import python as mp_python
+        from mediapipe.tasks.python import vision
+        op = vision.PoseLandmarkerOptions(base_options=mp_python.BaseOptions(model_asset_path=str(modelo)),
+                                          running_mode=vision.RunningMode.IMAGE, num_poses=1)
+        self.detector = vision.PoseLandmarker.create_from_options(op)
+
+    def revisar(self, rgb):
+        import mediapipe as mp
+        res = self.detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)))
+        if not res.pose_landmarks:
+            return {"persona": False, "puntos": [], "texto": "No veo a ninguna persona"}
+        p = res.pose_landmarks[0]
+        puntos = [(q.x, q.y, q.visibility) for q in p]
+        def visible(k):
+            x, y, v = puntos[k]
+            return v >= 0.5 and 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0
+        faltan = []
+        if not visible(self.NARIZ):
+            faltan.append("la cabeza")
+        if not (visible(self.TOBILLO_IZQ) or visible(self.TOBILLO_DER)):
+            faltan.append("los pies")
+        if not all(visible(k) for k in (11, 12, 23, 24)):
+            faltan.append("hombros y caderas")
+        completo = not faltan
+        alto = (max(y for _, y, _ in puntos) - min(y for _, y, _ in puntos)) if completo else None
+        texto = ("Cuerpo completo: se ve de la cabeza a los pies" if completo
+                 else "Falta " + " y ".join(faltan) + ": aleja o sube la cámara")
+        dx = (puntos[23][0] + puntos[24][0] - puntos[11][0] - puntos[12][0]) / 2
+        dy = (puntos[23][1] + puntos[24][1] - puntos[11][1] - puntos[12][1]) / 2
+        girada = abs(np.degrees(np.arctan2(dx, dy))) > ANGULO_GIRADO
+        if girada:
+            completo = False
+            texto = "La persona sale girada en la imagen: endereza la cámara (o cambia su orientación)"
+        elif completo and alto is not None and alto < 0.25:
+            texto += " (pero se ve chica: acércate o acerca la cámara)"
+        return {"persona": True, "completo": completo, "girada": girada, "puntos": puntos, "texto": texto}
+
+    def cerrar(self):
+        self.detector.close()
+
+
 COLS_Y = ["cadera_izq_y", "cadera_der_y", "hombro_izq_y", "hombro_der_y"]
 
 
