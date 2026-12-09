@@ -1543,6 +1543,8 @@ class PestanaConcordancia(QtWidgets.QWidget):
         izq.addWidget(b2)
         self.g = pg.PlotWidget(title="Bland-Altman: cámara − IMU")
         self.g.setLabel("bottom", "promedio de cámara e IMU (Hz)"); self.g.setLabel("left", "diferencia (Hz)")
+        for eje in ("left", "bottom"):        # sin "x0.001": la diferencia se lee directo en Hz
+            self.g.getAxis(eje).enableAutoSIPrefix(False)
         raiz = QtWidgets.QHBoxLayout(self)
         wi = QtWidgets.QWidget(); wi.setLayout(izq); wi.setMaximumWidth(480)
         raiz.addWidget(wi); raiz.addWidget(self.g, 1)
