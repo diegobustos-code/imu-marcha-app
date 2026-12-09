@@ -37,9 +37,15 @@
 //      el PC pide por /aviso?pitido=inicio un pitido largo cuando todo está grabando (señal para empezar
 //      a caminar), pitido=ok (dos cortos) al terminar bien y pitido=revisar (tres graves) si hay que
 //      mirar el PC. Sin PC, el botón también pita al iniciar y al detener el respaldo local.
+//  12. Versión 2.5: página de configuración en el navegador (puerto 80). En modo directo se abre sola al
+//      conectarse a la red IMU-Marcha (o en http://192.168.4.1); con router, en http://<IP de la pantalla>.
+//      Muestra el estado y deja elegir la red propia o un WiFi de la lista de redes cercanas. Mientras
+//      graba no deja buscar redes ni cambiar nada. Para los Stick, partitions.csv (junto a este archivo)
+//      deja ~4,8 MB para respaldos (unos 49 min) en vez de 1,5 MB.
 //
 // Arduino IDE: paquete "esp32" de Espressif; para los Stick, además la biblioteca M5Unified.
-// Esquema de particiones: elegir uno con espacio para archivos (por ejemplo "8M with spiffs").
+// Particiones: los Stick (8 MB) usan partitions.csv de esta carpeta, que el Arduino IDE toma solo.
+// Para un ESP32 DevKit de 4 MB, borrar partitions.csv y elegir "Default 4MB with spiffs".
 
 #define EQUIPO_M5STICK
 // #define EQUIPO_MPU6050
@@ -49,6 +55,8 @@
 #include <WebServer.h>
 #include <LittleFS.h>
 #include <Preferences.h>
+#include <DNSServer.h>
+#include <esp_wifi.h>
 #ifdef EQUIPO_M5STICK
 #include <M5Unified.h>
 #else
@@ -63,7 +71,7 @@ const char*    CLAVE_EXISTENTE = "";
 const uint16_t PUERTO_DATOS  = 5005;
 const uint16_t PUERTO_CONTROL = 8080;
 const int      POR_PAQUETE   = 10;
-const char*    VERSION       = "2.4";
+const char*    VERSION       = "2.5";
 const uint32_t CPU_MHZ       = 80;               // 80 MHz basta para 100 Hz + WiFi y gasta menos que 240
 const uint8_t  BRILLO        = 60;               // 0 a 255
 const uint8_t  VOLUMEN       = 200;              // pitidos (0 a 255)
@@ -77,6 +85,11 @@ struct __attribute__((packed)) Paquete { uint32_t secuencia; Muestra m[POR_PAQUE
 
 WiFiUDP udp;
 WebServer servidor(PUERTO_CONTROL);
+WebServer portal(80);              // página de configuración para el navegador (firmware 2.5)
+DNSServer dns;                     // en modo directo, toda dirección lleva a la página (portal cautivo)
+bool     dnsActivo = false;
+bool     volverAP = false;         // se pasó a AP+STA solo para buscar redes
+uint32_t busquedaHora = 0;
 QueueHandle_t cola;
 IPAddress difusion;                 // dirección de difusión de la red (si nadie se suscribió)
 struct Suscriptor { IPAddress ip; uint32_t visto; };
@@ -122,6 +135,7 @@ IPAddress miIP();
 void despertarPantalla(uint32_t ms = PANTALLA_MS);
 void pitar(const String& tipo);
 void ajustarReposoWifi();
+void terminarBusqueda();
 
 // ---------------------------------------------------------------- lectura del sensor
 #ifdef EQUIPO_MPU6050
@@ -300,6 +314,7 @@ void marcarGrabando(bool si) {
 
 void iniciarGrabacion(String nombre) {
   if (grabando) return;
+  terminarBusqueda();                // una búsqueda de redes en curso cortaría el envío
   sesion = limpiar(nombre);
   if (sesion.length() == 0) sesion = "sesion_" + String(millis() / 1000);
   // restos de una sesión anterior con el mismo nombre no deben mezclarse con esta
@@ -435,6 +450,149 @@ void configurarServidor() {
   });
   servidor.onNotFound([] { responder(404, "{\"error\":\"ruta desconocida\"}"); });
   servidor.begin();
+}
+
+// ---------------------------------------------------------------- página de configuración (2.5)
+const char PAGINA[] PROGMEM = R"HTML(<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>IMU Marcha</title><style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f2f4f7;color:#222}
+header{background:#1565c0;color:#fff;padding:14px 16px;font-size:19px;font-weight:600}
+.c{background:#fff;margin:12px;padding:14px;border-radius:10px;box-shadow:0 1px 3px #0002}
+h2{font-size:16px;margin:0 0 8px}p{margin:6px 0;line-height:1.4}.g{color:#666;font-size:14px}
+button{background:#1976d2;color:#fff;border:0;border-radius:6px;padding:11px 14px;font-size:15px;width:100%;margin-top:8px}
+button.s{background:#e3e7ec;color:#222}button:disabled{opacity:.5}
+input{width:100%;box-sizing:border-box;padding:10px;font-size:15px;border:1px solid #bbb;border-radius:6px;margin-top:6px}
+.red{display:flex;justify-content:space-between;padding:10px 6px;border-bottom:1px solid #eee;cursor:pointer}
+.red.sel{background:#e3f2fd}.av{background:#fff3e0;border-left:4px solid #fb8c00}.ok{background:#e8f5e9;border-left:4px solid #43a047}
+</style></head><body><header>IMU Marcha · configuración</header>
+<div class="c" id="est"><p>Leyendo el estado…</p></div>
+<div class="c av" id="graba" hidden><p><b>La IMU está grabando.</b> Detén el registro para cambiar la red.</p></div>
+<div class="c ok" id="msj" hidden></div>
+<div class="c"><h2>Conectarla a un WiFi</h2>
+<p class="g">Tiene que ser una red de 2.4 GHz, no de invitados. La IMU, el PC y los celulares van en esa misma red.</p>
+<button id="bb" onclick="buscar()">Buscar redes</button><div id="lista"></div>
+<input id="ssid" placeholder="Nombre de la red" autocomplete="off">
+<input id="clave" type="password" placeholder="Clave (8 caracteres o más)">
+<button id="bc" onclick="guardar('router')">Conectar a esta red</button>
+<p class="g">Si la IMU no encuentra la red en 10 s, vuelve sola a su red propia, IMU-Marcha.</p></div>
+<div class="c"><h2>Usar la red propia (IMU-Marcha)</h2>
+<p class="g">La IMU crea su red, clave marcha2026. Sirve sin router, por ejemplo donde no hay WiFi.</p>
+<button class="s" id="bd" onclick="guardar('directo')">Usar la red propia</button></div>
+<script>
+let g=false;const $=i=>document.getElementById(i);
+function txt(e,t){e.textContent=t;return e}
+async function estado(){try{const r=await fetch('/estado');const e=await r.json();g=e.grabando;
+const m=e.modo_red=='router'?'Conectada al WiFi «'+e.red+'» (señal '+e.rssi+' dBm)':'Red propia IMU-Marcha';
+$('est').innerHTML='';[['b',e.equipo+' · firmware '+e.version],['',m],['','IP '+e.ip+' · batería '+(e.bateria<0?'--':e.bateria+' %')+(e.cargando?' (cargando)':'')],
+['','Respaldos guardados: '+e.archivos+' · libre para unos '+Math.floor(e.libre_kb*1024/1640/60)+' min'],['',e.suscriptores>0?'PC conectado':'Sin PC conectado']]
+.forEach(([b,t])=>{const p=document.createElement('p');if(b){const x=document.createElement('b');txt(x,t);p.appendChild(x)}else txt(p,t);$('est').appendChild(p)});
+$('graba').hidden=!g;['bb','bc','bd'].forEach(i=>$(i).disabled=g);}catch(x){}}
+async function buscar(){$('bb').disabled=true;txt($('bb'),'Buscando… (la conexión puede cortarse un momento)');$('lista').innerHTML='';
+let r=await (await fetch('/escanear?nuevo=1')).json();for(let k=0;k<30&&r.buscando;k++){await new Promise(z=>setTimeout(z,700));
+try{r=await (await fetch('/escanear')).json()}catch(x){}}
+$('bb').disabled=g;txt($('bb'),'Buscar de nuevo');if(r.error){txt($('lista'),r.error);return}
+if(!r.redes||!r.redes.length){txt($('lista'),'No se encontró ninguna red de 2.4 GHz.');return}
+r.redes.forEach(n=>{const d=document.createElement('div');d.className='red';const a=document.createElement('span');txt(a,n.ssid+(n.abierta?' (abierta)':''));
+const b=document.createElement('span');b.className='g';txt(b,n.rssi>-60?'señal buena':n.rssi>-72?'señal media':'señal débil');d.append(a,b);
+d.onclick=()=>{document.querySelectorAll('.red').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');$('ssid').value=n.ssid;$('clave').focus()};$('lista').appendChild(d)})}
+async function guardar(modo){const f=new URLSearchParams();f.append('modo',modo);f.append('ssid',$('ssid').value.trim());f.append('clave',$('clave').value);
+if(modo=='router'&&!$('ssid').value.trim()){alert('Elige una red de la lista o escribe su nombre.');return}
+const r=await fetch('/guardar',{method:'POST',body:f});const j=await r.json();const m=$('msj');m.hidden=false;
+if(j.error){m.className='c av';txt(m,j.error);return}m.className='c ok';
+txt(m,modo=='router'?'Listo. La IMU se reinicia y se conecta a «'+$('ssid').value.trim()+'». Conecta tu PC o celular a esa misma red; la IP nueva aparece en la pantalla de la IMU.':'Listo. La IMU se reinicia con su red propia. Conéctate a IMU-Marcha (clave marcha2026).')}
+estado();setInterval(estado,4000);
+</script></body></html>)HTML";
+
+String jsonTexto(const String& t) {
+  String r;
+  for (size_t i = 0; i < t.length(); i++) {
+    char c = t[i];
+    if (c == '"' || c == '\\') { r += '\\'; r += c; }
+    else if ((uint8_t)c < 0x20) r += ' ';
+    else r += c;
+  }
+  return r;
+}
+
+void portalJson(int codigo, const String& json) {
+  portal.sendHeader("Cache-Control", "no-store");
+  portal.send(codigo, "application/json", json);
+}
+
+// Vuelve al modo de antes de buscar redes y corta una búsqueda en curso.
+void terminarBusqueda() {
+  if (WiFi.scanComplete() == WIFI_SCAN_RUNNING) esp_wifi_scan_stop();
+  if (volverAP) { WiFi.mode(WIFI_AP); volverAP = false; }
+}
+
+void configurarPortal() {
+  portal.on("/", [] { portal.send_P(200, "text/html", PAGINA); });
+  portal.on("/estado", [] { portalJson(200, estadoJson()); });
+  portal.on("/escanear", [] {
+    if (grabando) { portalJson(409, "{\"error\":\"La IMU está grabando: detén el registro primero.\"}"); return; }
+    int n = WiFi.scanComplete();
+    if (portal.hasArg("nuevo") && n != WIFI_SCAN_RUNNING) {
+      WiFi.scanDelete();
+      if (WiFi.getMode() == WIFI_AP) { WiFi.mode(WIFI_AP_STA); volverAP = true; }
+      WiFi.scanNetworks(true, false);            // asíncrona: loop() sigue enviando mientras busca
+      busquedaHora = millis();
+      portalJson(200, "{\"buscando\":true}");
+      return;
+    }
+    if (n == WIFI_SCAN_RUNNING) { portalJson(200, "{\"buscando\":true}"); return; }
+    String j = "{\"redes\":[";
+    int puestos = 0;
+    for (int i = 0; i < n && puestos < 25; i++) {
+      String id = WiFi.SSID(i);
+      if (id.length() == 0) continue;
+      bool repetida = false;                    // la misma red en varios puntos de acceso: se muestra una vez
+      for (int k = 0; k < i; k++) if (WiFi.SSID(k) == id) { repetida = true; break; }
+      if (repetida) continue;
+      int mejor = WiFi.RSSI(i);
+      for (int k = i + 1; k < n; k++) if (WiFi.SSID(k) == id && WiFi.RSSI(k) > mejor) mejor = WiFi.RSSI(k);
+      if (puestos++) j += ",";
+      j += "{\"ssid\":\"" + jsonTexto(id) + "\",\"rssi\":" + String(mejor) +
+           ",\"abierta\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "true" : "false") + "}";
+    }
+    j += "]}";
+    portalJson(200, j);
+    if (volverAP) { WiFi.mode(WIFI_AP); volverAP = false; }   // la lista ya se entregó
+  });
+  portal.on("/guardar", HTTP_POST, [] {
+    if (grabando) { portalJson(409, "{\"error\":\"La IMU está grabando: detén el registro primero.\"}"); return; }
+    String ssid = portal.arg("modo") == "directo" ? String("") : portal.arg("ssid");
+    String clave = ssid.length() ? portal.arg("clave") : String("");
+    ssid.trim();
+    if (portal.arg("modo") != "directo" && ssid.length() == 0) {
+      portalJson(400, "{\"error\":\"Falta el nombre de la red.\"}"); return;
+    }
+    if (ssid.length() > 32 || clave.length() > 63 || (clave.length() > 0 && clave.length() < 8)) {
+      portalJson(400, "{\"error\":\"El nombre de la red puede tener hasta 32 caracteres y la clave, de 8 a 63.\"}");
+      return;
+    }
+    prefs.putString("ssid", ssid);
+    prefs.putString("clave", clave);
+    portalJson(200, "{\"ok\":true}");
+    aviso = ssid.length() ? "Cambiando a " + ssid : String("Cambiando a red propia");
+    avisoOk = true;
+    avisoHora = millis();
+    reiniciarPronto = true;
+    reiniciarEn = millis() + 2500;               // tiempo para que la página reciba la respuesta
+  });
+  // cualquier otra dirección (los celulares y Windows prueban si hay internet): a la página
+  portal.onNotFound([] {
+    if (WiFi.getMode() != WIFI_STA) {
+      portal.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
+      portal.send(302, "text/plain", "");
+    } else {
+      portal.send(404, "text/plain", "No existe. La configuración está en /");
+    }
+  });
+  portal.begin();
+  if (WiFi.getMode() != WIFI_STA) {
+    dns.setErrorReplyCode(DNSReplyCode::NoError);
+    dnsActivo = dns.start(53, "*", WiFi.softAPIP());
+  }
 }
 
 // ---------------------------------------------------------------- pitidos
@@ -655,6 +813,7 @@ void setup() {
   despertarPantalla();
   udp.begin(PUERTO_DATOS);
   configurarServidor();
+  configurarPortal();
   Serial.printf("%s listo. IP %s\n", nombreEquipo.c_str(), miIP().toString().c_str());
 
   cola = xQueueCreate(64, sizeof(Paquete));
@@ -677,6 +836,9 @@ void loop() {
     ultimoFlush = millis();
   }
   servidor.handleClient();
+  portal.handleClient();
+  if (dnsActivo) dns.processNextRequest();
+  if (volverAP && millis() - busquedaHora > 30000) terminarBusqueda();   // nadie pidió la lista
   if (millis() - ultimoFaro > 1000) { ultimoFaro = millis(); enviarFaro(); }
   if (reiniciarPronto && (int32_t)(millis() - reiniciarEn) > 0) {
     mensaje("Cambiando de red...");

@@ -3,7 +3,7 @@
 Guía técnica y operativa para el uso del sistema de medición sincronizada de marcha (sensor inercial lumbar,
 aplicación de escritorio Windows y aplicación móvil Android).
 
-*Firmware 2.4 y aplicaciones publicadas desde diciembre de 2026 (v47 o posterior) · Etapa 2: Registro y validación*
+*Firmware 2.5 y aplicaciones publicadas desde diciembre de 2026 (v50 o posterior) · Etapa 2: Registro y validación*
 
 Este manual explica cómo operar el sistema de medición del Proyecto 1: la unidad inercial (IMU) ubicada en la
 zona lumbar, la aplicación de Windows y la aplicación de Android. Está redactado para que cualquier profesional
@@ -76,7 +76,8 @@ Todos los instaladores y el firmware se descargan desde la sección de versiones
 |---|---|
 | `IMU_Marcha_Windows.zip` | Aplicación de escritorio para Windows (registro, procesamiento y concordancia). |
 | `IMU_Marcha.apk` | Aplicación móvil para Android (cámara remota, prueba de sensores, emisor y receptor). |
-| `imu_marcha.ino` | Código fuente del firmware único para la IMU. |
+| `firmware_M5Stick.zip` | Firmware para el M5StickS3 y el M5StickC Plus2 (carpeta `imu_marcha` con `imu_marcha.ino` y `partitions.csv`). |
+| `firmware_ESP32_MPU6050.zip` | Firmware para el ESP32 con sensor MPU-6050, ya ajustado para ese equipo. |
 
 ### 3.1 App de Windows
 
@@ -115,12 +116,15 @@ del README). Se usa el **Arduino IDE** (versión 2), gratuito en arduino.cc.
 
 **Carga del firmware en el dispositivo:**
 
-1. Descarga `imu_marcha.ino` y guárdalo dentro de una carpeta con el mismo nombre exacto: `imu_marcha`.
-2. Ábrelo en el Arduino IDE, conecta la IMU por USB y configura el menú **Herramientas** según esta tabla:
+1. Descarga el zip de tu equipo y extráelo. Queda una carpeta `imu_marcha` con `imu_marcha.ino` y, en el de los
+   Stick, `partitions.csv`. No separes esos archivos ni cambies el nombre de la carpeta: el Arduino IDE necesita que
+   la carpeta se llame igual que el `.ino`, y usa `partitions.csv` solo si está al lado.
+2. Abre `imu_marcha.ino` en el Arduino IDE, conecta la IMU por USB y configura el menú **Herramientas** según esta
+   tabla:
 
 | Herramientas → … | M5StickS3 | M5StickC Plus2 | ESP32 + MPU-6050 |
 |---|---|---|---|
-| Líneas 44-45 del .ino | `#define EQUIPO_M5STICK` | `#define EQUIPO_M5STICK` | `// #define EQUIPO_M5STICK` y `#define EQUIPO_MPU6050` |
+| Qué descargar | **firmware_M5Stick.zip** | **firmware_M5Stick.zip** | **firmware_ESP32_MPU6050.zip** |
 | Placa | **ESP32S3 Dev Module** | M5StickCPlus2 | ESP32 Dev Module |
 | Flash Size | **8MB (64Mb)** | 8MB (por defecto) | 4MB (por defecto) |
 | Partition Scheme | **8M with spiffs (3MB APP/1.5MB SPIFFS)** | 8M with spiffs (por defecto) | Default 4MB with spiffs |
@@ -131,7 +135,12 @@ del README). Se usa el **Arduino IDE** (versión 2), gratuito en arduino.cc.
 | Si no conecta | **Mantener el botón de reinicio 2 s** hasta que la luz parpadee (modo descarga) y reintentar. | — | Mantener presionado BOOT al iniciar la carga. |
 
 *En negrita, los parámetros que más se olvidan. Mantener «Erase All Flash» en Disabled evita borrar la red WiFi
-guardada y los respaldos.*
+guardada y los respaldos. En los Stick, `partitions.csv` reemplaza al Partition Scheme y deja unos 50 minutos de
+respaldo en vez de 14.*
+
+> **Si vienes del firmware 2.4 o anterior:** la primera vez que subas el 2.5 a un Stick se borran los respaldos que
+> tenga guardados, porque cambia el reparto de la memoria. Antes de subirlo, abre la app de Windows y toca
+> **Recuperar respaldos…**. La red WiFi guardada se mantiene.
 
 3. Presiona el botón **Subir** (→). Tarda entre 1 y 2 minutos y termina bien cuando muestra
    `Hard resetting via RTS pin...` sin errores en rojo.
@@ -173,8 +182,8 @@ el espectro en vivo.*
 
 1. **Verificar carga:** la IMU, los celulares y el PC con batería suficiente.
 2. **Configurar la red:** conecta el PC, la IMU y los celulares al mismo router de 2.4 GHz. Para unir la IMU al
-   router, usa el botón **Red de la IMU…** de la app de Windows (con la IMU en su red directa) e ingresa el nombre
-   y la clave del router. Sin router, conecta el PC a `IMU-Marcha` (clave `marcha2026`), aunque la descarga de
+   router, usa la página de configuración de la IMU desde el celular o el botón **Red de la IMU…** de la app de
+   Windows (sección 5.7). Sin router, conecta el PC a `IMU-Marcha` (clave `marcha2026`), aunque la descarga de
    videos será más lenta.
 3. **Ubicar la cámara:** en el celular, abre **4. Cámara → Abrir la cámara**, fíjalo **derecho** en el trípode y
    deja esa pantalla abierta toda la sesión (ver Figura 3).
@@ -254,8 +263,8 @@ interrumpir el registro.
 
 ![Pantalla de la IMU: lista, grabando y terminado](img/d_pantalla.png)
 
-*Figura 7. Estados de la pantalla (los valores son de ejemplo). Con el firmware 2.4, el M5StickS3 tiene espacio
-para unos 14 minutos de respaldo; el PC lo libera después de cada pasada.*
+*Figura 7. Estados de la pantalla (los valores son de ejemplo). Con el firmware 2.5, el M5StickS3 tiene espacio
+para unos 50 minutos de respaldo, y el PC lo libera después de cada pasada.*
 
 ### 5.6 Estructura de almacenamiento de datos
 
@@ -275,6 +284,30 @@ Etapa2_datos\
   resultados_etapa2.csv                       una fila por pasada procesada del estudio
 ```
 
+### 5.7 Cambiar la red de la IMU
+
+La IMU recuerda la última red que le diste. Se puede cambiar de dos formas, y las dos hacen lo mismo.
+
+**Desde el celular o cualquier navegador (firmware 2.5):**
+
+1. Con la IMU en su red propia, conéctate a **IMU-Marcha** (clave `marcha2026`) desde el celular o el PC.
+2. Se abre sola la página de configuración. Si no se abre, escribe `192.168.4.1` en el navegador. Si la IMU ya está
+   en un router, escribe la IP que muestra su pantalla.
+3. Toca **Buscar redes**, elige la tuya de la lista, escribe la clave y toca **Conectar a esta red**.
+4. La IMU se reinicia y se une a esa red. Vuelve a conectar el celular o el PC a tu WiFi de siempre.
+
+Para volver a la red propia, en la misma página toca **Usar la red propia**.
+
+![Página de configuración de la IMU](img/fw_portal.png)
+
+*Figura 8. Página de configuración de la IMU en el celular: estado, redes cercanas y cambio de red.*
+
+**Desde la app de Windows:** pulsa **Red de la IMU…** en la pestaña Registro, elige **Router**, escribe el nombre y
+la clave, y pulsa **Aplicar y reiniciar la IMU**.
+
+Mientras la IMU graba no se pueden buscar redes ni cambiar la red. Si la IMU no encuentra la red en 10 segundos,
+vuelve sola a IMU-Marcha. Encenderla con el botón principal apretado también la deja en IMU-Marcha.
+
 ## 6. Procesar la sesión
 
 El procesamiento se hace después, sin necesidad de que el participante esté presente. Se puede hacer pasada por
@@ -282,7 +315,7 @@ pasada (6.1) o todas de una vez (6.4).
 
 ![Pestaña Procesar sesión](img/win_procesar_sentado.png)
 
-*Figura 8. Procesar sesión con una pasada que partió sentada: en morado el pararse y el volver a sentarse, en rojo
+*Figura 9. Procesar sesión con una pasada que partió sentada: en morado el pararse y el volver a sentarse, en rojo
 los giros, en gris el reposo. Abajo, los espectros de la IMU y de la cámara con los mismos tramos rectos.*
 
 ### 6.1 Paso a paso
@@ -311,7 +344,7 @@ que se camina de ida y vuelta.
 
 ![Disposición del pasillo corto](img/fig_pasillo.jpg)
 
-*Figura 9. Disposición en pasillo corto (5 a 8 m). El giroscopio detecta la rotación sobre el eje vertical durante
+*Figura 10. Disposición en pasillo corto (5 a 8 m). El giroscopio detecta la rotación sobre el eje vertical durante
 el giro de 180° y lo excluye (con 0,5 s de margen a cada lado), junto con los ratos de reposo inicial y final.*
 
 En el gráfico de procesamiento, los giros excluidos se ven en rojo y los ratos de reposo en gris. La frecuencia
@@ -327,7 +360,7 @@ pararse, el tronco se inclina sobre 60 °/s, y caminando no pasa de unos 40 °/s
 
 ![Pasada que parte sentada](img/fig_sentado.png)
 
-*Figura 10. Qué tramos entran al cálculo en una pasada que parte sentada.*
+*Figura 11. Qué tramos entran al cálculo en una pasada que parte sentada.*
 
 ### 6.4 Procesar todas las pasadas de una vez
 
@@ -346,7 +379,7 @@ ratos quietos ni el pararse. Al final queda una tabla con cada pasada: **válida
 
 ![Procesar todas las pasadas](img/win_lote.png)
 
-*Figura 11. Resultado de «Procesar todas las pasadas». En naranjo, las no válidas con su motivo; en Detalle, lo
+*Figura 12. Resultado de «Procesar todas las pasadas». En naranjo, las no válidas con su motivo; en Detalle, lo
 que la app corrigió sola.*
 
 ## 7. Concordancia cámara–IMU
@@ -356,7 +389,7 @@ análisis de Bland-Altman y el coeficiente de correlación intraclase (ICC).
 
 ![Pestaña Concordancia](img/win_concordancia.png)
 
-*Figura 12. Concordancia de las pruebas: resumen con los criterios del plan, tendencia del gráfico y separación
+*Figura 13. Concordancia de las pruebas: resumen con los criterios del plan, tendencia del gráfico y separación
 por posición al partir. Los triángulos son pasadas que partieron sentado; los cuadrados, pasadas grabadas antes de
 que la app guardara ese dato.*
 
@@ -454,7 +487,9 @@ Consejos para que MediaPipe detecte bien a la persona:
 | La IMU no aparece en la tabla del PC | Confirmar que el PC y la IMU estén en la misma red (la IP sale en la pantalla de la IMU). Permitir IMU_Marcha en el Firewall de Windows (redes privadas). No usar redes de invitados, porque aíslan a los equipos. |
 | «Puerto 5005 bloqueado» o error 10013 | Otro programa ocupa el puerto; la app dice cuál. Si es `wmpnetwk.exe`, en PowerShell como administrador: `sc.exe stop WMPNetworkSvc` y `sc.exe config WMPNetworkSvc start= disabled`. |
 | La IMU no se conecta al router | Tiene que ser de 2.4 GHz (no 5 GHz). Si no lo encuentra en 10 s, la IMU vuelve sola a su red IMU-Marcha. |
-| Volver a la red IMU-Marcha | Encender la IMU con el botón principal apretado. |
+| Volver a la red IMU-Marcha | Encender la IMU con el botón principal apretado, o usar la página de configuración (sección 5.7). |
+| No se abre la página de configuración | Escribir `192.168.4.1` en el navegador (con la IMU en su red propia) o la IP de la pantalla (con router). Si el celular pregunta si quieres seguir en una red «sin internet», responder que sí. |
+| «MEM. LLENA» en la pantalla | Pulsar **Recuperar respaldos…** en la app de Windows para bajar y borrar los respaldos acumulados. |
 | La cámara aparece pero no «lista» | La pantalla Cámara tiene que estar abierta en el celular. Si no admite 60 cuadros/s, graba a 30 y sirve igual. |
 | El video tarda mucho en descargar | Usar un router en vez de la red directa de la IMU y el tamaño de video «liviano». |
 | Franja ámbar «la IMU se reinició» | Repetir la pasada y revisar la batería. |
@@ -476,7 +511,8 @@ siempre que se respete el formato de los datos (sección 10.5).
 
 | Ruta en `imu-marcha-app/` | Qué hace |
 |---|---|
-| `firmware/imu_marcha/imu_marcha.ino` | Firmware único para M5StickS3, M5StickC Plus2 y ESP32 + MPU-6050. |
+| `firmware/imu_marcha/imu_marcha.ino` | Firmware único para M5StickS3, M5StickC Plus2 y ESP32 + MPU-6050 (incluye la página de configuración). |
+| `firmware/imu_marcha/partitions.csv` | Reparto de la memoria de los Stick (respaldo de unos 4,8 MB). |
 | `windows/lanzar.py` | Punto de entrada de la aplicación de escritorio. |
 | `windows/imu_marcha_pc/app.py` | Ventana y pestañas (Registro, Procesar, Concordancia, Ayuda) y «Procesar todas». |
 | `windows/imu_marcha_pc/registro.py` | Control de equipos, inicio y detención, descargas y verificación de archivos. |
@@ -503,6 +539,7 @@ siempre que se respete el formato de los datos (sección 10.5).
 | Largo fijo de las pruebas | `protocolo.py` → `DISTANCIA_FIJA_M` | TUG 3 m; marcha del SPPB 4 m |
 | Pruebas que parten sentado | `protocolo.py` → `PARTE_SENTADO` | TUG y 5xSTS |
 | Red directa de la IMU | `imu_marcha.ino` → `RED_WIFI`, `CLAVE_WIFI` | IMU-Marcha / marcha2026 |
+| Página de configuración | `imu_marcha.ino` → `PAGINA` | HTML dentro del mismo archivo |
 | Energía y pantalla de la IMU | `imu_marcha.ino` → `BRILLO`, `VOLUMEN`, `PANTALLA_MS`, `CPU_MHZ` | 60, 200, 20 s, 80 MHz |
 
 *Si cambias el nombre de la red o la clave en el firmware, hay que cambiarlos en todas las IMU.*
@@ -536,6 +573,8 @@ desinstalar la versión anterior primero.
 - **Paquetes de datos (UDP, puerto 5005):** 164 bytes en little-endian: un contador de 32 bits y luego 10 muestras
   con tiempo (µs, 32 bits) y ax, ay, az, gx, gy, gz (16 bits con signo). Escalas: 8192 cuentas por g (±4 g) y 65,5
   cuentas por °/s (±500 °/s), definidas en `protocolo.py` (`FORMATO`, `ESC_ACC`, `ESC_GIRO`) y en el firmware.
+- **Página de configuración (HTTP, puerto 80):** `/`, `/estado`, `/escanear` y `/guardar`. Es solo para personas;
+  las apps usan el puerto 8080.
 - **Control (HTTP, puerto 8080):** las rutas `/estado`, `/inicio`, `/fin`, `/archivos`, `/archivo`, `/borrar`,
   `/aviso`, `/suscribir` y las de la cámara, documentadas en el README.
 - **Nombres de archivos:** todos empiezan con `<participante>_<condición>_<repetición>`.
@@ -551,4 +590,4 @@ solo en modo **Estudio**, siguiendo el protocolo de la Etapa 2 del repositorio
 
 ---
 
-*Manual escrito en diciembre de 2026, para el firmware 2.4 y las aplicaciones v47 o posteriores.*
+*Manual escrito en diciembre de 2026, para el firmware 2.5 y las aplicaciones v50 o posteriores.*

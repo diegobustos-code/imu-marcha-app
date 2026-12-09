@@ -49,7 +49,10 @@ jobs:
         run: |
           FQBN=$(arduino-cli board listall | grep -i "sticks3" | awk '{print $NF}' | head -1)
           echo "FQBN=$FQBN"
-          arduino-cli compile --fqbn "${FQBN:-esp32:esp32:esp32s3}" firmware/imu_marcha
+          arduino-cli compile --fqbn "${FQBN:-esp32:esp32:esp32s3:FlashSize=8M,PartitionScheme=default_8MB,PSRAM=opi,CDCOnBoot=cdc}" \
+            --build-path /tmp/s3 firmware/imu_marcha
+          # los Stick deben usar partitions.csv (respaldo de ~4,8 MB), no la tabla del menú
+          grep -q "0x4E0000" /tmp/s3/partitions.csv && echo "partitions.csv en uso"
       - name: Compilar para ESP32 + MPU-6050
         run: |
           mkdir -p /tmp/mpu/imu_marcha
@@ -106,7 +109,13 @@ jobs:
           path: art
           merge-multiple: true
       - name: Agregar el firmware
-        run: cp firmware/imu_marcha/imu_marcha.ino art/
+        run: |
+          mkdir -p z/stick/imu_marcha z/esp/imu_marcha
+          cp firmware/imu_marcha/imu_marcha.ino firmware/imu_marcha/partitions.csv z/stick/imu_marcha/
+          sed -e 's|^#define EQUIPO_M5STICK|// #define EQUIPO_M5STICK|' -e 's|^// #define EQUIPO_MPU6050|#define EQUIPO_MPU6050|' \
+            firmware/imu_marcha/imu_marcha.ino > z/esp/imu_marcha/imu_marcha.ino
+          (cd z/stick && zip -qr ../../art/firmware_M5Stick.zip imu_marcha)
+          (cd z/esp && zip -qr ../../art/firmware_ESP32_MPU6050.zip imu_marcha)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
@@ -115,6 +124,7 @@ jobs:
             Compilado automáticamente desde ${{ github.sha }}.
             - IMU_Marcha_Windows.zip: app de Windows (descomprimir y abrir IMU_Marcha.exe).
             - IMU_Marcha.apk: app Android (compatibilidad, emisor, receptor y cámara).
-            - imu_marcha.ino: firmware para M5StickS3, M5StickC Plus2 o ESP32 + MPU-6050.
+            - firmware_M5Stick.zip: firmware para M5StickS3 y M5StickC Plus2 (con partitions.csv: ~49 min de respaldo).
+            - firmware_ESP32_MPU6050.zip: firmware para ESP32 DevKit + MPU-6050 (ya configurado para ese montaje).
           files: art/*
           make_latest: true

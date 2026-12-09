@@ -16,7 +16,7 @@ Windows, la app de Android y el firmware, qué hacer cuando algo falla y cómo m
 
 | Carpeta | Qué es |
 |---|---|
-| `firmware/imu_marcha` | Firmware único (versión 2.4) para **M5StickS3**, **M5StickC Plus2** o **ESP32 + MPU-6050**: muestreo a 100 Hz, envío UDP (puerto 5005, paquetes de 164 bytes como `imu_esp32_udp.ino`), control HTTP (puerto 8080) y respaldo en la memoria interna. |
+| `firmware/imu_marcha` | Firmware único (versión 2.5) para **M5StickS3**, **M5StickC Plus2** o **ESP32 + MPU-6050**: muestreo a 100 Hz, envío UDP (puerto 5005, paquetes de 164 bytes como `imu_esp32_udp.ino`), control HTTP (puerto 8080) y respaldo en la memoria interna. |
 | `android` | App Android: prueba de compatibilidad del teléfono, emisor (el celular hace de IMU, con control remoto y respaldo), receptor (como `ver_imu.py`, con largo del recorrido y posición al partir) y **cámara** (el celular filma la sesión y el PC lo enciende y descarga el video). |
 | `windows` | App de Windows: registro con varios equipos a la vez, inicio y término a distancia (también con el botón de la IMU, con pitidos), largo del recorrido y posición al partir, descarga del respaldo, procesamiento del video con MediaPipe, sincronización por saltos y concordancia (Bland-Altman e ICC con los criterios del plan). |
 | `docs` | Manual de uso con imágenes, en Markdown y PDF. |
@@ -61,7 +61,10 @@ Un mismo celular no puede ser IMU y cámara a la vez.
 
 ## Red de la IMU y batería (firmware 2.0)
 
-**Dos modos de red, sin recompilar.** En la app de Windows, **Red de la IMU…** cambia el modo:
+**Dos modos de red, sin recompilar.** En la app de Windows, **Red de la IMU…** cambia el modo. Desde el firmware
+2.5 también se puede desde cualquier navegador: al conectarse a la red IMU-Marcha se abre sola una página
+(`http://192.168.4.1`, o la IP de la pantalla si la IMU está en un router) que muestra el estado, busca las redes
+cercanas y guarda la elegida. Mientras graba, la página no deja buscar redes ni cambiar la red.
 
 | Modo | Cómo se conecta | Cuándo usarlo |
 |---|---|---|
@@ -148,6 +151,11 @@ puede desactivar con la casilla «Sacar los giros…». `resultado.json` guarda 
 
 ## Memoria de los equipos y aviso de «todo OK»
 
+El respaldo ocupa unos 98 kB por minuto. Con el firmware 2.5, los Stick usan `partitions.csv` (junto al `.ino`),
+que deja unos 4,8 MB para respaldos, unos 49 minutos; antes eran 1,5 MB, unos 14 minutos. El ESP32 DevKit de
+4 MB sigue con la tabla de siempre. La primera vez que se sube el 2.5 a un Stick se borran los respaldos que
+tuviera (la red guardada se mantiene), así que antes conviene **Recuperar respaldos…**.
+
 Al detener, el PC baja el respaldo de cada IMU y el video de cada celular y comprueba que la copia tenga el
 mismo tamaño que el original, archivo por archivo. Recién ahí los borra del equipo (casilla «Borrar del equipo
 el respaldo y el video ya verificados en el PC», activada por defecto). Si algo falla, no se borra nada y queda
@@ -211,6 +219,7 @@ cambia con estos desvíos pequeños.
 | `/archivo?n=P01_normal_1.bin` | Descarga un respaldo (mismos paquetes de 164 bytes, uno tras otro) |
 | `/borrar?n=...` | Borra un respaldo |
 | `/aviso?txt=X&ok=1&pitido=inicio` | Firmware 2.1: muestra un aviso del PC en la pantalla (verde con `ok=1`, naranja con `ok=0`). Desde el 2.4, `pitido=inicio` (largo), `ok` (dos cortos) o `revisar` (tres graves); sin `pitido`, no suena |
+| Puerto 80: `/`, `/escanear`, `/guardar` | Firmware 2.5: página de configuración para el navegador (estado, búsqueda de redes y cambio de red). No la usan las apps. |
 | `/emisor/iniciar`, `/emisor/detener` | Solo el celular: enciende o apaga el envío de datos desde el PC |
 | `/camara/estado`, `/camara/hora` | Solo la pantalla Cámara: estado (lista, grabando, cerrando, memoria, batería) y hora del celular en ms |
 | `/camara/inicio?sesion=X`, `/camara/fin` | Empieza y termina el video `X.mp4` |
@@ -256,6 +265,7 @@ cuando solo cambió el README. La columna «Actualizar» dice qué hay que reins
 
 | Versión | Fecha | Qué cambió | Actualizar |
 |---|---|---|---|
+| v50 | 09-12-2026 | **Firmware 2.5**: página de configuración en el navegador (se abre sola al conectarse a IMU-Marcha, o en 192.168.4.1): estado, búsqueda de redes y cambio de red, bloqueada mientras graba. En los Stick, partitions.csv deja ~4,8 MB de respaldo (~50 min en vez de 14). El firmware se publica en dos zips (Stick y ESP32+MPU-6050). Probado el 08-12-2026: 8 pasadas sin paquetes perdidos y «libre ~51 min» en pantalla. Manual actualizado. | Firmware (antes, **Recuperar respaldos…**: la primera subida borra los respaldos de la IMU) |
 | v49 | 09-12-2026 | Manual de uso revisado: figuras nuevas (arquitectura, secuencia con el botón, pasillo corto, pasada que parte sentada, cómo poner el celular) y capturas de Procesar todas, pasada sentada y Concordancia con tendencia. Sin cambios en las apps. | Nada |
 | v47 | 09-12-2026 | Concordancia: recta de tendencia del Bland-Altman (pendiente, r, p) y desviación estándar de cada instrumento, con una lectura en palabras: si la cámara varía más que la IMU, la inclinación se explica por su ruido y no por un sesgo que crezca con la velocidad. | Windows (opcional) |
 | v46 | 09-12-2026 | Concordancia: las pasadas grabadas antes de guardar la posición al partir salen como cuadrados («sin dato»), para no confundirlas con las de pie. | Windows (opcional) |
