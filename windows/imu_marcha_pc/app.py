@@ -21,6 +21,7 @@ from . import reloj as R
 from . import estilo as E
 from . import red as RED
 from . import registro as RG
+from . import camara_usb as CU
 from .registro import Receptor, Registro, carpeta_sesion, nombre_sesion, pedir
 
 CARPETA_POR_DEFECTO = r"F:\Practica_I\Etapa2_datos"
@@ -78,6 +79,7 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.ult_boton = 0.0
         self.inicio = 0.0
         self.simulador = None
+        self.usb = CU.GestorCamarasUSB()   # cámaras USB del PC (se ven como un celular cámara más)
         self.trabajo = None
         cfg = configuracion()
 
@@ -116,6 +118,10 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.btn_sim = QtWidgets.QPushButton(E.icono("onda"), " Iniciar simulador (prueba sin equipo)")
         self.btn_sim.clicked.connect(self.alternar_simulador)
         fila.addWidget(self.btn_sim)
+        self.btn_usb = QtWidgets.QPushButton(E.icono("camara"), " Cámaras USB…")
+        self.btn_usb.setToolTip("Usar una cámara conectada al PC (USB o la del notebook) como una cámara más: graba "
+                                "con la IMU, con el mismo reloj del PC y sin bajar el video por WiFi.")
+        self.btn_usb.clicked.connect(lambda: VentanaCamarasUSB(self).exec())
         self.btn_red = QtWidgets.QPushButton(E.icono("diagnostico"), " Red de la IMU…")
         self.btn_red.setToolTip("Elegir si la IMU crea su propia red (directo) o se une a un router 2.4 GHz")
         self.btn_red.clicked.connect(self.dialogo_red)
@@ -127,6 +133,10 @@ class PestanaRegistro(QtWidgets.QWidget):
         fila.addWidget(self.btn_sensor)
         fila.addStretch()
         v.addLayout(fila)
+        fila_usb = QtWidgets.QHBoxLayout()
+        fila_usb.addWidget(self.btn_usb)
+        fila_usb.addStretch()
+        v.addLayout(fila_usb)
         self.chk_encender = QtWidgets.QCheckBox("Encender solos los celulares en modo remoto")
         self.chk_encender.setChecked(True)
         self.chk_encender.setToolTip("Si un celular con la app en «modo remoto» aparece en la red, el PC enciende su envío "
@@ -280,7 +290,29 @@ class PestanaRegistro(QtWidgets.QWidget):
         self.timer_pend = QtCore.QTimer(self); self.timer_pend.timeout.connect(self.revisar_pendientes)
         self.timer_pend.start(5000)
         QtCore.QTimer.singleShot(800, self.revisar_sin_terminar)
+        QtCore.QTimer.singleShot(1500, self.activar_usb_guardadas)
         self.actualizar_pendientes()
+
+    def activar_usb_guardadas(self):
+        """Vuelve a abrir las cámaras USB que se dejaron activas la última vez (en segundo plano)."""
+        try:
+            guardadas = json.loads(configuracion().value("camaras_usb", "[]") or "[]")
+        except Exception:  # noqa: BLE001
+            guardadas = []
+        if not guardadas:
+            return
+        def abrir(_t):
+            res = []
+            for g in guardadas:
+                try:
+                    self.usb.activar(int(g["indice"]), g.get("posicion", "frontal"), g.get("calidad", CU.CALIDAD_DEFECTO))
+                    res.append(f"Cámara USB {g['indice']} activa ({g.get('posicion', 'frontal')}).")
+                except Exception as e:  # noqa: BLE001
+                    res.append(f"No se pudo abrir la cámara USB {g['indice']}: {e}")
+            return res
+        self._trabajo_usb = Trabajo(abrir)
+        self._trabajo_usb.listo.connect(lambda r: [self.escribir(x) for x in r])
+        self._trabajo_usb.start()
 
     def escribir(self, txt):
         self.log.appendPlainText(time.strftime("%H:%M:%S  ") + txt)
@@ -808,6 +840,9 @@ class PestanaRegistro(QtWidgets.QWidget):
             return
         eq = lista[fila]
         est = eq.estado or {}
+        if est.get("camara") == "usb":                  # la cámara USB se configura en «Cámaras USB…»
+            VentanaCamarasUSB(self).exec()
+            return
         menu = QtWidgets.QMenu(self)
         opciones = [("Usar la cámara delantera", "lente=delantera", est.get("camara") == "delantera"),
                     ("Usar la cámara trasera", "lente=trasera", est.get("camara") == "trasera"), None,
@@ -1557,6 +1592,119 @@ class PestanaProcesar(QtWidgets.QWidget):
         return fila
 
 
+class VentanaCamarasUSB(QtWidgets.QDialog):
+    """Elegir qué cámaras conectadas al PC se usan, en qué posición y con qué calidad."""
+
+    def __init__(self, reg):
+        super().__init__(reg)
+        self.reg = reg
+        self.setWindowTitle("Cámaras USB del PC")
+        self.resize(720, 380)
+        lay = QtWidgets.QVBoxLayout(self)
+        txt = QtWidgets.QLabel(
+            "Una cámara conectada al PC (USB o la integrada del notebook) se usa igual que un celular cámara: aparece "
+            "en la tabla, graba al iniciar el registro y el video queda junto al de la IMU, con el reloj del PC. "
+            "Recomendado: 720p a 30 cps; 1080p o 60 cps solo si el PC no se pone lento. Con poca luz muchas webcams "
+            "bajan a 15 cps (la app guarda la hora de cada cuadro y lo avisa).")
+        txt.setWordWrap(True); lay.addWidget(txt)
+        self.tabla = QtWidgets.QTableWidget(0, 4)
+        self.tabla.setHorizontalHeaderLabels(["Usar", "Cámara", "Posición", "Calidad"])
+        self.tabla.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        self.tabla.verticalHeader().setVisible(False)
+        lay.addWidget(self.tabla, 1)
+        self.lbl = QtWidgets.QLabel(""); self.lbl.setWordWrap(True); lay.addWidget(self.lbl)
+        h = QtWidgets.QHBoxLayout()
+        self.btn_buscar = QtWidgets.QPushButton(E.icono("actualizar"), " Buscar cámaras")
+        self.btn_buscar.clicked.connect(self.buscar)
+        self.btn_ok = QtWidgets.QPushButton("Aplicar"); self.btn_ok.clicked.connect(self.aplicar)
+        b = QtWidgets.QPushButton("Cerrar"); b.clicked.connect(self.close)
+        h.addWidget(self.btn_buscar); h.addStretch(); h.addWidget(self.btn_ok); h.addWidget(b)
+        lay.addLayout(h)
+        self.filas = []                                # (índice, texto, posición, calidad, activa)
+        for i, cam in sorted(self.reg.usb.activas.items()):
+            self.filas.append((i, f"Cámara USB {i} ({cam.resolucion})", cam.posicion, cam.calidad, True))
+        self.pintar()
+        if not self.filas:
+            self.buscar()
+
+    def pintar(self):
+        self.tabla.setRowCount(len(self.filas))
+        for r, (i, texto, pos, cal, activa) in enumerate(self.filas):
+            chk = QtWidgets.QCheckBox(); chk.setChecked(activa); self.tabla.setCellWidget(r, 0, chk)
+            self.tabla.setItem(r, 1, QtWidgets.QTableWidgetItem(texto + ("  · activa" if i in self.reg.usb.activas else "")))
+            cb = QtWidgets.QComboBox(); cb.addItems(CU.POSICIONES); cb.setCurrentText(pos); self.tabla.setCellWidget(r, 2, cb)
+            cq = QtWidgets.QComboBox(); cq.addItems(list(CU.CALIDADES)); cq.setCurrentText(cal); self.tabla.setCellWidget(r, 3, cq)
+
+    def buscar(self):
+        self.btn_buscar.setEnabled(False); self.btn_ok.setEnabled(False)
+        self.lbl.setText("Buscando cámaras conectadas al PC… (unos segundos)")
+        ocupadas = set(self.reg.usb.activas)
+        self._t = Trabajo(lambda _t: CU.listar_camaras(ocupadas=ocupadas))
+        self._t.listo.connect(self.encontradas)
+        self._t.fallo.connect(lambda e: (self.lbl.setText("No se pudo buscar: " + e.strip().splitlines()[-1]),
+                                         self.btn_buscar.setEnabled(True), self.btn_ok.setEnabled(True)))
+        self._t.start()
+
+    def encontradas(self, lista):
+        ya = {f[0] for f in self.filas}
+        for c in lista:
+            if c["indice"] not in ya:
+                self.filas.append((c["indice"], f"Cámara USB {c['indice']} ({c['ancho']}x{c['alto']})",
+                                   "frontal", CU.CALIDAD_DEFECTO, False))
+        self.pintar()
+        self.lbl.setText(f"{len(lista)} cámara(s) disponible(s). Marca las que quieras usar y toca Aplicar." if lista
+                         else "No encontré cámaras libres. Revisa el cable, o cierra otros programas que la estén usando "
+                              "(Teams, Zoom, la app Cámara de Windows).")
+        self.btn_buscar.setEnabled(True); self.btn_ok.setEnabled(True)
+
+    def aplicar(self):
+        if self.reg.registro is not None:
+            self.lbl.setText("Hay un registro en curso: detenlo antes de cambiar las cámaras.")
+            return
+        elegidas = []
+        for r, (i, *_resto) in enumerate(self.filas):
+            if self.tabla.cellWidget(r, 0).isChecked():
+                elegidas.append({"indice": i, "posicion": self.tabla.cellWidget(r, 2).currentText(),
+                                 "calidad": self.tabla.cellWidget(r, 3).currentText()})
+        configuracion().setValue("camaras_usb", json.dumps(elegidas))
+        self.btn_ok.setEnabled(False); self.btn_buscar.setEnabled(False)
+        self.lbl.setText("Abriendo las cámaras…")
+        gestor = self.reg.usb
+
+        def hacer(_t):
+            msgs = []
+            quiero = {e["indice"]: e for e in elegidas}
+            for i in list(gestor.activas):
+                cam = gestor.activas[i]
+                e = quiero.get(i)
+                if e is None or e["posicion"] != cam.posicion or e["calidad"] != cam.calidad:
+                    gestor.desactivar(i)
+                    if e is None:
+                        msgs.append(f"Cámara USB {i} desactivada.")
+            for i, e in quiero.items():
+                if i not in gestor.activas:
+                    try:
+                        cam = gestor.activar(i, e["posicion"], e["calidad"])
+                        msgs.append(f"Cámara USB {i} activa: {e['posicion']}, {cam.resolucion}.")
+                    except Exception as ex:  # noqa: BLE001
+                        msgs.append(f"No se pudo abrir la cámara USB {i}: {ex}")
+            return msgs
+
+        self._t = Trabajo(hacer)
+        self._t.listo.connect(self.aplicado)
+        self._t.start()
+
+    def aplicado(self, msgs):
+        for m in msgs:
+            self.reg.escribir(m)
+        self.lbl.setText(" ".join(msgs) or "Sin cambios.")
+        self.filas = [(i, t.split("  · ")[0], self.tabla.cellWidget(r, 2).currentText(),
+                       self.tabla.cellWidget(r, 3).currentText(), self.tabla.cellWidget(r, 0).isChecked())
+                      for r, (i, t, *_x) in enumerate(self.filas)]
+        self.pintar()
+        self.btn_ok.setEnabled(True); self.btn_buscar.setEnabled(True)
+
+
 class VentanaLote(QtWidgets.QDialog):
     """Procesar todas las pasadas de una vez, con los mismos pasos que a mano."""
     COLS = ["Pasada", "Parte", "Estado", "Cámara (Hz)", "IMU (Hz)", "Diferencia", "Detalle"]
@@ -1949,6 +2097,7 @@ class Ventana(QtWidgets.QMainWindow):
             self.p_reg.registro.detener()
         if self.p_reg.simulador:
             self.p_reg.simulador.detener()
+        self.p_reg.usb.detener_todas()
         self.rx.apagar_encendidos()
         self.rx.activo = False
         e.accept()

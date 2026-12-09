@@ -11,6 +11,7 @@ AMBAR = "#d39b16"
 
 # Iconos sencillos (24 x 24) dibujados con trazos; COLOR se reemplaza por el color del tema.
 _SVG = {
+    "camara": '<path d="M3 7h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" fill="none" stroke="COLOR" stroke-width="2"/><path d="M16 10.5l5-3v9l-5-3z" fill="none" stroke="COLOR" stroke-width="2" stroke-linejoin="round"/>',
     "registro": '<circle cx="12" cy="12" r="7" fill="#d64545"/>',
     "detener": '<rect x="6" y="6" width="12" height="12" rx="2" fill="COLOR"/>',
     "procesar": '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="COLOR" stroke-width="2"/>'

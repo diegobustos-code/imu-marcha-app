@@ -3,7 +3,7 @@
 Guía técnica y operativa para el uso del sistema de medición sincronizada de marcha (sensor inercial lumbar,
 aplicación de escritorio Windows y aplicación móvil Android).
 
-*Firmware 2.5 y aplicaciones publicadas desde diciembre de 2026 (v50 o posterior) · Etapa 2: Registro y validación*
+*Firmware 2.5 y aplicaciones publicadas desde diciembre de 2026 (v51 o posterior) · Etapa 2: Registro y validación*
 
 Este manual explica cómo operar el sistema de medición del Proyecto 1: la unidad inercial (IMU) ubicada en la
 zona lumbar, la aplicación de Windows y la aplicación de Android. Está redactado para que cualquier profesional
@@ -49,7 +49,8 @@ El sistema se compone de tres elementos principales comunicados por WiFi:
   velocidad angular a 100 Hz. Envía los datos en tiempo real al PC y guarda al mismo tiempo un respaldo en su
   memoria interna, para no perder datos si la red falla.
 - **Celular cámara (app Android, pestaña 4):** graba el desplazamiento del participante. El PC controla a
-  distancia el inicio y el término de la grabación y descarga el video automáticamente.
+  distancia el inicio y el término de la grabación y descarga el video automáticamente. En su lugar, o además,
+  se puede usar una cámara conectada al PC por USB (sección 5.8).
 - **PC con la app de Windows:** centraliza la operación. Inicia y detiene los dispositivos, almacena los
   registros, procesa el video con MediaPipe y calcula las métricas de concordancia.
 
@@ -186,7 +187,8 @@ el espectro en vivo.*
    Windows (sección 5.7). Sin router, conecta el PC a `IMU-Marcha` (clave `marcha2026`), aunque la descarga de
    videos será más lenta.
 3. **Ubicar la cámara:** en el celular, abre **4. Cámara → Abrir la cámara**, fíjalo **derecho** en el trípode y
-   deja esa pantalla abierta toda la sesión (ver Figura 3).
+   deja esa pantalla abierta toda la sesión (ver Figura 3). Si usas una cámara USB del PC, actívala en
+   **Cámaras USB…** (sección 5.8).
 4. **Verificar conexión:** en la tabla de Registro de la app de Windows deben aparecer la IMU y la cámara con
    estado «✓ listo».
 
@@ -308,6 +310,32 @@ la clave, y pulsa **Aplicar y reiniciar la IMU**.
 Mientras la IMU graba no se pueden buscar redes ni cambiar la red. Si la IMU no encuentra la red en 10 segundos,
 vuelve sola a IMU-Marcha. Encenderla con el botón principal apretado también la deja en IMU-Marcha.
 
+### 5.8 Cámara USB del PC
+
+Una cámara conectada al PC (una webcam USB o la integrada del notebook) se usa igual que un celular cámara:
+aparece en la tabla de Registro, graba al iniciar el registro (también con el botón de la IMU) y el video queda
+en la carpeta de la pasada, con el mismo nombre que el de un celular. Procesar, Procesar todas y Concordancia lo
+usan sin cambios.
+
+1. Conecta la cámara y cierra los programas que puedan estar usándola (Teams, Zoom, la app Cámara de Windows).
+2. En la pestaña Registro, pulsa **Cámaras USB…** y luego **Buscar cámaras**.
+3. Marca la cámara, elige su **posición** (frontal, lateral u otra) y la **calidad**, y pulsa **Aplicar**.
+4. La cámara aparece en la tabla con «✓ listo». La app recuerda la elección y la vuelve a abrir la próxima vez.
+
+![Cámaras USB del PC](img/win_camaras_usb.png)
+
+*Figura 9. Ventana «Cámaras USB…»: cámaras encontradas, posición y calidad de cada una.*
+
+Ventajas: graba con el mismo reloj del PC que recibe la IMU y el video no se descarga por WiFi al terminar. Hay
+que considerar tres cosas:
+
+- **El cable:** un cable USB común llega a unos 5 m. Para poner la cámara al lado del pasillo hace falta un
+  alargador USB activo o tener el notebook cerca.
+- **La calidad:** se recomienda 720p a 30 cps. Con poca luz muchas webcams bajan a 15 cps; la app guarda la hora
+  de cada cuadro y avisa si los cuadros por segundo reales quedaron bajo lo pedido.
+- **El PC:** la grabación corre en un proceso aparte para no afectar la recepción de la IMU, pero 1080p o 60 cps
+  exigen más al PC. Si se pone lento, baja a 720p a 30 cps.
+
 ## 6. Procesar la sesión
 
 El procesamiento se hace después, sin necesidad de que el participante esté presente. Se puede hacer pasada por
@@ -315,7 +343,7 @@ pasada (6.1) o todas de una vez (6.4).
 
 ![Pestaña Procesar sesión](img/win_procesar_sentado.png)
 
-*Figura 9. Procesar sesión con una pasada que partió sentada: en morado el pararse y el volver a sentarse, en rojo
+*Figura 10. Procesar sesión con una pasada que partió sentada: en morado el pararse y el volver a sentarse, en rojo
 los giros, en gris el reposo. Abajo, los espectros de la IMU y de la cámara con los mismos tramos rectos.*
 
 ### 6.1 Paso a paso
@@ -344,7 +372,7 @@ que se camina de ida y vuelta.
 
 ![Disposición del pasillo corto](img/fig_pasillo.jpg)
 
-*Figura 10. Disposición en pasillo corto (5 a 8 m). El giroscopio detecta la rotación sobre el eje vertical durante
+*Figura 11. Disposición en pasillo corto (5 a 8 m). El giroscopio detecta la rotación sobre el eje vertical durante
 el giro de 180° y lo excluye (con 0,5 s de margen a cada lado), junto con los ratos de reposo inicial y final.*
 
 En el gráfico de procesamiento, los giros excluidos se ven en rojo y los ratos de reposo en gris. La frecuencia
@@ -360,7 +388,7 @@ pararse, el tronco se inclina sobre 60 °/s, y caminando no pasa de unos 40 °/s
 
 ![Pasada que parte sentada](img/fig_sentado.png)
 
-*Figura 11. Qué tramos entran al cálculo en una pasada que parte sentada.*
+*Figura 12. Qué tramos entran al cálculo en una pasada que parte sentada.*
 
 ### 6.4 Procesar todas las pasadas de una vez
 
@@ -379,7 +407,7 @@ ratos quietos ni el pararse. Al final queda una tabla con cada pasada: **válida
 
 ![Procesar todas las pasadas](img/win_lote.png)
 
-*Figura 12. Resultado de «Procesar todas las pasadas». En naranjo, las no válidas con su motivo; en Detalle, lo
+*Figura 13. Resultado de «Procesar todas las pasadas». En naranjo, las no válidas con su motivo; en Detalle, lo
 que la app corrigió sola.*
 
 ## 7. Concordancia cámara–IMU
@@ -389,7 +417,7 @@ análisis de Bland-Altman y el coeficiente de correlación intraclase (ICC).
 
 ![Pestaña Concordancia](img/win_concordancia.png)
 
-*Figura 13. Concordancia de las pruebas: resumen con los criterios del plan, tendencia del gráfico y separación
+*Figura 14. Concordancia de las pruebas: resumen con los criterios del plan, tendencia del gráfico y separación
 por posición al partir. Los triángulos son pasadas que partieron sentado; los cuadrados, pasadas grabadas antes de
 que la app guardara ese dato.*
 
@@ -490,6 +518,7 @@ Consejos para que MediaPipe detecte bien a la persona:
 | Volver a la red IMU-Marcha | Encender la IMU con el botón principal apretado, o usar la página de configuración (sección 5.7). |
 | No se abre la página de configuración | Escribir `192.168.4.1` en el navegador (con la IMU en su red propia) o la IP de la pantalla (con router). Si el celular pregunta si quieres seguir en una red «sin internet», responder que sí. |
 | «MEM. LLENA» en la pantalla | Pulsar **Recuperar respaldos…** en la app de Windows para bajar y borrar los respaldos acumulados. |
+| La cámara USB no aparece al buscar | Revisar el cable y cerrar los programas que la estén usando (Teams, Zoom, la app Cámara). Desconectarla y volver a conectarla, y buscar de nuevo. |
 | La cámara aparece pero no «lista» | La pantalla Cámara tiene que estar abierta en el celular. Si no admite 60 cuadros/s, graba a 30 y sirve igual. |
 | El video tarda mucho en descargar | Usar un router en vez de la red directa de la IMU y el tamaño de video «liviano». |
 | Franja ámbar «la IMU se reinició» | Repetir la pasada y revisar la batería. |
@@ -518,6 +547,7 @@ siempre que se respete el formato de los datos (sección 10.5).
 | `windows/imu_marcha_pc/registro.py` | Control de equipos, inicio y detención, descargas y verificación de archivos. |
 | `windows/imu_marcha_pc/analisis.py` | Espectros, sincronización, giros, pararse, video girado y concordancia. |
 | `windows/imu_marcha_pc/protocolo.py` | Formato de los paquetes UDP, puertos y condiciones de las pruebas. |
+| `windows/imu_marcha_pc/camara_usb.py` | Cámaras USB del PC: se presentan a la app igual que un celular cámara y graban en un proceso aparte. |
 | `windows/imu_marcha_pc/simulador.py`, `estilo.py` | IMU simulada; colores e iconos de la interfaz. |
 | `windows/pruebas/`, `requirements.txt` | Pruebas automáticas (`pytest`) y bibliotecas de Python. |
 | `android/.../cl/unab/imumarcha/` | `MainActivity.kt` (pestañas), `CamaraActivity.kt`, `Emisor.kt`, `ServicioEmisor.kt`, `Receptor.kt` y `Control.kt` (servidor HTTP). |
@@ -590,4 +620,4 @@ solo en modo **Estudio**, siguiendo el protocolo de la Etapa 2 del repositorio
 
 ---
 
-*Manual escrito en diciembre de 2026, para el firmware 2.5 y las aplicaciones v50 o posteriores.*
+*Manual escrito en diciembre de 2026, para el firmware 2.5 y las aplicaciones v51 o posteriores.*
