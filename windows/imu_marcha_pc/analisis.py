@@ -178,11 +178,41 @@ def cadera_cruda(df):
     malo = (df[COLS_Y].isna().any(axis=1) | (vis < VISIBILIDAD_MIN)).to_numpy()
     cadera = (df["cadera_izq_y"] + df["cadera_der_y"]) / 2
     hombro = (df["hombro_izq_y"] + df["hombro_der_y"]) / 2
-    tronco = (cadera - hombro).abs()
-    esc = tronco[~malo].median() if (~malo).any() else np.nan
-    y = -(cadera / esc)
+    ang = angulo_tronco(df, malo)
+    if abs(ang) <= ANGULO_GIRADO:
+        tronco = (cadera - hombro).abs()
+        esc = tronco[~malo].median() if (~malo).any() else np.nan
+        y = -(cadera / esc)
+    else:
+        # El video quedó girado (celular de lado): lo "vertical" de la persona va por el eje del tronco, no por
+        # el eje y de la imagen. Se proyecta la cadera sobre ese eje; si no, se mediría el balanceo lateral,
+        # que va a la mitad de la frecuencia de los pasos.
+        cx = (df["cadera_izq_x"] + df["cadera_der_x"]) / 2
+        hx = (df["hombro_izq_x"] + df["hombro_der_x"]) / 2
+        ux, uy = np.sin(np.radians(ang)), np.cos(np.radians(ang))     # de hombros a cadera ("hacia abajo")
+        tronco = np.hypot(cx - hx, cadera - hombro)
+        esc = tronco[~malo].median() if (~malo).any() else np.nan
+        y = -((cx * ux + cadera * uy) / esc)
     y[malo] = np.nan
     return df["tiempo_s"].to_numpy(float), y.to_numpy(float), malo
+
+
+ANGULO_GIRADO = 30.0   # sobre este ángulo del tronco en la imagen, se considera que el video quedó girado
+
+
+def angulo_tronco(df, malo=None):
+    """Ángulo (grados) del vector hombros→cadera respecto al eje y de la imagen: 0 = persona derecha,
+    ±90 = video girado. Si faltan las columnas x, se asume 0."""
+    cols = ["cadera_izq_x", "cadera_der_x", "hombro_izq_x", "hombro_der_x"]
+    if not all(c in df for c in cols):
+        return 0.0
+    dx = (df["cadera_izq_x"] + df["cadera_der_x"]) / 2 - (df["hombro_izq_x"] + df["hombro_der_x"]) / 2
+    dy = (df["cadera_izq_y"] + df["cadera_der_y"]) / 2 - (df["hombro_izq_y"] + df["hombro_der_y"]) / 2
+    if malo is not None:
+        dx, dy = dx[~malo], dy[~malo]
+    if dx.dropna().empty:
+        return 0.0
+    return float(np.degrees(np.arctan2(dx.median(), dy.median())))
 
 
 def senal_cadera(df, fps, ventana=None):

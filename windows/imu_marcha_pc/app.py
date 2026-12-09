@@ -1469,6 +1469,7 @@ class PestanaProcesar(QtWidgets.QWidget):
             "riesgo_camara": rv["frec_dominante_hz"] < A.UMBRAL_RIESGO_HZ, "riesgo_imu": ri["frec_dominante_hz"] < A.UMBRAL_RIESGO_HZ,
             "n_giros": detalle["n_giros"], "duracion_recta_s": detalle["duracion_recta_s"],
             "tramos_rectos_video_s": json.dumps(detalle["tramos_rectos_video_s"]),
+            "angulo_video_grados": round(A.angulo_tronco(pts), 1),
             "procesado": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         (self.carpeta / "resultado.json").write_text(json.dumps(fila, indent=2, ensure_ascii=False, default=float), encoding="utf-8")
@@ -1486,6 +1487,9 @@ class PestanaProcesar(QtWidgets.QWidget):
         except PermissionError:
             guardado = f"⚠ No se pudo escribir {tabla} (¿está abierto en Excel?). Quedó en resultado.json."
         aviso = ""
+        if abs(fila["angulo_video_grados"]) > A.ANGULO_GIRADO:
+            aviso += (f"<br>⚠ En el video la persona aparece girada {fila['angulo_video_grados']:.0f}° (celular de lado). "
+                      "Se corrigió usando el eje del tronco; para las próximas pasadas, deja el celular derecho.")
         if fila["condicion"] != "caminata_1min":
             aviso = f"\n(El umbral de {A.UMBRAL_RIESGO_HZ:.2f} Hz se aplica solo a la caminata de 1 minuto.)"
         self.lbl_res.setText(

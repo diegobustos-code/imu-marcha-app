@@ -184,3 +184,28 @@ def test_giros_y_tramos_rectos():
     r = A.frecuencia_segmentos(segs, fs)
     assert abs(r["frec_dominante_hz"] - f) < 0.03, r
     assert A.tramos_rectos(0, 5, [(1, 4)]) == []                # lo que queda es muy corto
+
+
+def test_video_girado_usa_eje_del_tronco():
+    """Celular de lado: la persona sale girada 90° en la imagen. La frecuencia tiene que salir igual que con
+    el video derecho (antes salía la mitad, porque se medía el balanceo lateral)."""
+    fps, f_paso = 30.0, 1.6
+    t = np.arange(0, 12, 1 / fps)
+    alto = 0.01 * np.sin(2 * np.pi * f_paso * t)            # sube y baja una vez por paso
+    lado = 0.02 * np.sin(2 * np.pi * f_paso / 2 * t)        # balanceo lateral: una vez por zancada
+    def puntos(girado):
+        # persona derecha: hombros arriba (y menor) y cadera abajo; girada: el tronco va a lo largo de x
+        cx, cy = 0.5 + lado, 0.6 - alto
+        hx, hy = 0.5 + lado, 0.45 - alto
+        if girado:                                          # rotar 90°: x' = y, y' = 1 - x
+            cx, cy, hx, hy = cy, 1 - cx, hy, 1 - hx
+        d = {"cuadro": np.arange(len(t)), "tiempo_s": t}
+        for lado_ in ("izq", "der"):
+            d.update({f"cadera_{lado_}_x": cx, f"cadera_{lado_}_y": cy, f"cadera_{lado_}_vis": 1.0,
+                      f"hombro_{lado_}_x": hx, f"hombro_{lado_}_y": hy, f"hombro_{lado_}_vis": 1.0})
+        return pd.DataFrame(d)
+    derecho, girado = puntos(False), puntos(True)
+    assert abs(A.angulo_tronco(derecho)) < 5 and abs(abs(A.angulo_tronco(girado)) - 90) < 5
+    f1 = A.frecuencia_video(derecho, fps)["frec_dominante_hz"]
+    f2 = A.frecuencia_video(girado, fps)["frec_dominante_hz"]
+    assert abs(f1 - f_paso) < 0.05 and abs(f2 - f_paso) < 0.05, (f1, f2)
