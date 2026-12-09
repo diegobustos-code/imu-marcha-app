@@ -251,6 +251,10 @@ GIRO_ANGULO_MIN = 45.0      # un giro de verdad suma al menos este ángulo (desc
 GIRO_MARGEN_S = 0.5         # se descarta además medio segundo antes y después (frenar y retomar el paso)
 SEGMENTO_MIN_S = 2.5        # un tramo recto más corto que esto no entra al cálculo
 QUIETO_STD_G = 0.05         # bajo esta variación de la aceleración vertical (en 1 s) la persona está quieta
+VERSION_ANALISIS = "2026-12-09"  # cambiarla cuando cambie el cálculo: «Procesar todas» rehace lo anterior
+LEVANTARSE_DPS = 60.0       # inclinación del tronco (giro fuera del eje vertical, suavizado a 2 Hz) al pararse
+                            # o sentarse; caminando no pasa de ~40 °/s (pruebas del 08-12-2026: 77 a 117 al pararse)
+LEVANTARSE_BUSCAR_S = 8.0   # se busca en los primeros y en los últimos segundos de la pasada
 
 
 def leer_giroscopio(ruta):
@@ -291,6 +295,44 @@ def giros_imu(t, acc, gyr):
         else:
             unidos.append([g0, g1])
     return [tuple(x) for x in unidos]
+
+
+def levantarse_imu(t, acc, gyr):
+    """Intervalos en que la persona se para de la silla (al inicio) o se vuelve a sentar (al final), en el
+    tiempo de la IMU. Se usan solo en pasadas que parten sentado: ese movimiento no es marcha y mueve mucho
+    la cadera, en el video y en la IMU."""
+    t = np.asarray(t, float)
+    tg, a = imu_a_grilla(t, np.asarray(acc, float))
+    _, g = imu_a_grilla(t, np.asarray(gyr, float))
+    eje = eje_vertical(a)
+    otros = [k for k in range(3) if k != eje]
+    incl = pasabajo(np.linalg.norm(g[:, otros], axis=1), FS_IMU, 2.0)
+    zona = (tg <= tg[0] + LEVANTARSE_BUSCAR_S) | (tg >= tg[-1] - LEVANTARSE_BUSCAR_S)
+    activo = (incl > LEVANTARSE_DPS) & zona
+    tramos, i = [], 0
+    while i < len(activo):
+        if activo[i]:
+            j = i
+            while j < len(activo) and activo[j]:
+                j += 1
+            a0, a1 = tg[i] - GIRO_MARGEN_S, tg[j - 1] + GIRO_MARGEN_S
+            if tramos and a0 <= tramos[-1][1] + 1.0:       # inclinarse y enderezarse: un solo movimiento
+                tramos[-1][1] = a1
+            else:
+                tramos.append([a0, a1])
+            i = j
+        else:
+            i += 1
+    # solo el primer movimiento del inicio (pararse) y el último del final (sentarse): lo de en medio es marcha
+    t_ini, t_fin = tg[0] + LEVANTARSE_BUSCAR_S, tg[-1] - LEVANTARSE_BUSCAR_S
+    elegidos = []
+    inicio = [x for x in tramos if x[0] <= t_ini]
+    final = [x for x in tramos if x[1] >= t_fin]
+    if inicio:
+        elegidos.append(inicio[0])
+    if final and (not elegidos or final[-1] is not elegidos[0]):
+        elegidos.append(final[-1])
+    return [tuple(x) for x in elegidos]
 
 
 def tramos_rectos(t0, t1, giros, min_s=SEGMENTO_MIN_S):
@@ -376,15 +418,18 @@ def frecuencia_segmentos(segmentos, fs):
     return res
 
 
-def frecuencias_sin_giros(t, acc, gyr, df, fps, ventana_video, desfase):
+def frecuencias_sin_giros(t, acc, gyr, df, fps, ventana_video, desfase, sentado=False):
     """Cámara e IMU con los mismos tramos rectos. Los giros se detectan con la IMU y se pasan al tiempo del
-    video con el desfase (t_IMU = t_video + desfase). Devuelve (resultado_video, resultado_imu, detalle)."""
+    video con el desfase (t_IMU = t_video + desfase). Con sentado=True se saca además el momento de pararse
+    (y de sentarse al final). Devuelve (resultado_video, resultado_imu, detalle)."""
     v0, v1 = ventana_video
     giros_i = giros_imu(t, acc, gyr) if gyr is not None else []
     giros_v = [(a - desfase, b - desfase) for a, b in giros_i]
     ti_all, vi_all, _ = senal_imu(t, acc)
     quietos_v = [(a - desfase, b - desfase) for a, b in quieto_imu(ti_all, vi_all)]
-    tramos_v = tramos_rectos(v0, v1, giros_v + quietos_v)
+    levantarse_v = ([(a - desfase, b - desfase) for a, b in levantarse_imu(t, acc, gyr)]
+                    if sentado and gyr is not None else [])
+    tramos_v = tramos_rectos(v0, v1, giros_v + quietos_v + levantarse_v)
     if not tramos_v:
         raise ValueError("Al sacar los giros no queda ningún tramo recto de al menos "
                          f"{SEGMENTO_MIN_S} s en la ventana elegida")
@@ -409,6 +454,8 @@ def frecuencias_sin_giros(t, acc, gyr, df, fps, ventana_video, desfase):
                "tramos_rectos_video_s": [(round(float(a), 2), round(float(b), 2)) for a, b in tramos_v],
                "duracion_recta_s": round(dur_recta, 2), "n_giros": sum(1 for a, b in giros_v if b > v0 and a < v1),
                "quieto_video_s": [(round(float(a), 2), round(float(b), 2)) for a, b in quietos_v if b > v0 and a < v1],
+               "levantarse_video_s": [(round(float(a), 2), round(float(b), 2)) for a, b in levantarse_v
+                                      if b > v0 and a < v1],
                "segmentos_video": segs_v, "segmentos_imu": segs_i}
     return rv, ri, detalle
 

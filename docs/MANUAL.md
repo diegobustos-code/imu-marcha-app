@@ -238,7 +238,7 @@ Esto se hace después, con calma. No hace falta estar con la persona.
    Toca **Detectar la marca de sincronización** si hiciste el salto al inicio; si no, deja el que viene.
 4. Revisa el gráfico de arriba: la línea azul (IMU) y la naranja (cadera en el video) deberían subir y bajar
    juntas.
-5. Deja marcada la casilla **Sacar los giros y los ratos de pie quieto** y toca **Calcular y guardar**.
+5. Deja marcada la casilla **Sacar los giros, los ratos quietos y el pararse** y toca **Calcular y guardar**.
 
 Abajo aparecen la frecuencia de la cámara, la de la IMU, la diferencia y si la pasada es **Válida**. El resultado
 se suma solo a `resultados_etapa2.csv` (estudio) o a `_pruebas\resultados_pruebas.csv` (pruebas).
@@ -255,6 +255,29 @@ vertical) y lo saca de la IMU y del video, con medio segundo de margen a cada la
 quieto del principio y del final. En el gráfico los giros se ven en **rojo** y los ratos quietos en **gris**. Con
 los tramos rectos que quedan calcula la frecuencia, y la pasada es válida si esos tramos suman al menos 6 segundos.
 
+### 6.3 Si la persona partió sentada
+
+Cuando en Registro elegiste **Posición al partir: sentado**, la app saca además el momento en que la persona se
+para de la silla y, si al final se vuelve a sentar, también ese momento. Lo reconoce con el giroscopio, porque al
+pararse el tronco se inclina hacia adelante mucho más rápido que al caminar. En el gráfico esos ratos se ven en
+**morado**. Lo que queda es solo marcha, igual que en una pasada que partió de pie.
+
+### 6.4 Procesar todas las pasadas de una vez
+
+No hace falta abrirlas una por una. Abajo a la izquierda, en «Procesar sesión», toca **Procesar todas las
+pasadas…**:
+
+1. Elige **Pruebas** o **Estudio**.
+2. Deja marcada **Extraer los puntos con MediaPipe en las que no los tienen** si hay pasadas sin procesar. Es lo
+   que más tarda: más o menos lo que dura cada video.
+3. Marca **Recalcular también las que ya están procesadas** si cambiaste de versión o quieres rehacer todo.
+4. Toca **Procesar**.
+
+A cada pasada le hace lo mismo que harías a mano: el desfase del reloj, la pasada completa y sin giros, sin ratos
+quietos y sin el pararse. Al final queda una tabla con cada pasada: **válida**, **NO válida** (dice por qué) o
+**error**. Revisa a mano solo las que salieron raras. Lo que la app corrigió sola, como un video girado, también
+aparece en la columna Detalle.
+
 ## 7. Concordancia cámara–IMU
 
 Cuando ya hay varias pasadas procesadas, la pestaña **Concordancia** dice si la cámara y la IMU miden lo mismo.
@@ -268,7 +291,15 @@ Cuando ya hay varias pasadas procesadas, la pestaña **Concordancia** dice si la
    - límites de acuerdo dentro de ±0,10 Hz;
    - ICC global de 0,90 o más, y de 0,75 o más a velocidad normal.
 4. El gráfico es un Bland-Altman: cada punto es una pasada. Mientras más cerca de la línea del cero, mejor.
-5. **Exportar gráfico y resumen** guarda la imagen y el texto para el informe.
+5. Si hay pasadas que partieron sentadas, aparece también una tabla **por posición al partir**, y en el
+   gráfico esas pasadas se ven como triángulos. Para el informe conviene mirar cada grupo por separado, porque dos
+   pasadas de una misma persona no son independientes.
+6. **Exportar gráfico y resumen** guarda la imagen y el texto para el informe.
+
+Ojo con el ICC en las pruebas: mide qué tanto se distinguen personas que caminan distinto. Si todas las pasadas son
+de una misma persona a la misma velocidad, las frecuencias quedan muy juntas y el ICC sale bajo aunque cámara e IMU
+coincidan bien. Con las pruebas fíjate en el sesgo y en los límites de acuerdo; el ICC tiene sentido con los
+participantes del estudio.
 
 ## 8. La app de Android
 

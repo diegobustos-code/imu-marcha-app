@@ -1175,7 +1175,7 @@ class PestanaProcesar(QtWidgets.QWidget):
         for s in (self.sp_t0, self.sp_t1):
             s.setRange(0, 100000); s.setDecimals(2); s.setSuffix(" s (tiempo del video)")
         f4.addRow("Desde:", self.sp_t0); f4.addRow("Hasta:", self.sp_t1)
-        self.chk_giros = QtWidgets.QCheckBox("Sacar los giros y los ratos de pie quieto (con la IMU)")
+        self.chk_giros = QtWidgets.QCheckBox("Sacar los giros, los ratos quietos y el pararse (con la IMU)")
         self.chk_giros.setChecked(True)
         self.chk_giros.setToolTip("Si la persona da la vuelta en el pasillo, el giro se detecta con el giroscopio de la "
                                   "IMU (sube a 100-200 °/s sobre el eje vertical) y se saca, con medio segundo de margen, "
@@ -1189,6 +1189,12 @@ class PestanaProcesar(QtWidgets.QWidget):
         self.lbl_res.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         f4.addRow(self.lbl_res)
         izq.addWidget(g4)
+        self.btn_lote = QtWidgets.QPushButton(E.icono("procesar"), " Procesar todas las pasadas…")
+        self.btn_lote.setToolTip("Recorre todas las pasadas del estudio o de las pruebas: extrae los puntos con "
+                                 "MediaPipe si faltan, sincroniza con los relojes, usa la pasada completa y guarda. "
+                                 "Al final muestra una tabla para revisar a mano solo las que salieron raras.")
+        self.btn_lote.clicked.connect(lambda: VentanaLote(self).exec())
+        izq.addWidget(self.btn_lote)
         izq.addStretch()
 
         der = QtWidgets.QVBoxLayout()
@@ -1410,6 +1416,16 @@ class PestanaProcesar(QtWidgets.QWidget):
                 z = pg.LinearRegionItem((a - d, b - d), movable=False, brush=pg.mkBrush(200, 40, 40, 45),
                                         pen=pg.mkPen(None))
                 self.g_sync.addItem(z); self.zonas_giro.append(z)
+            try:
+                sentado = json.loads((self.carpeta / "sesion.json").read_text(encoding="utf-8")).get(
+                    "inicio_posicion") == "sentado"
+            except Exception:  # noqa: BLE001
+                sentado = False
+            if sentado:                                 # pararse de la silla y volver a sentarse (morado)
+                for a, b in A.levantarse_imu(t, acc, gyr):
+                    z = pg.LinearRegionItem((a - d, b - d), movable=False, brush=pg.mkBrush(130, 60, 170, 55),
+                                            pen=pg.mkPen(None))
+                    self.g_sync.addItem(z); self.zonas_giro.append(z)
             for a, b in A.quieto_imu(tt, v):          # de pie quieto: tampoco es marcha (gris)
                 z = pg.LinearRegionItem((a - d, b - d), movable=False, brush=pg.mkBrush(120, 120, 120, 45),
                                         pen=pg.mkPen(None))
@@ -1434,9 +1450,13 @@ class PestanaProcesar(QtWidgets.QWidget):
         self.sp_t0.blockSignals(False); self.sp_t1.blockSignals(False)
 
     # ------------------------------------------------------------------ cálculo
-    def calcular(self):
+    def calcular(self, silencioso=False):
+        """Calcula y guarda la pasada abierta. Con silencioso=True (Procesar todas) no abre ventanas: un problema
+        se lanza como excepción y devuelve la fila guardada."""
         imu = self.datos_imu()
         if imu is None or self.puntos is None:
+            if silencioso:
+                raise ValueError("faltan la IMU o los puntos del video")
             QtWidgets.QMessageBox.information(self, "Falta información", "Necesitas la IMU y los puntos del video.")
             return
         t, acc = imu
@@ -1445,21 +1465,26 @@ class PestanaProcesar(QtWidgets.QWidget):
         t0, t1 = self.sp_t0.value(), self.sp_t1.value()
         pts = self.puntos.copy(); pts["tiempo_s"] = self.tiempos_video()
         gyr = A.leer_giroscopio(self.carpeta / self.cb_imu.currentText())
-        detalle = {"n_giros": 0, "giros_video_s": [], "tramos_rectos_video_s": [], "duracion_recta_s": None}
+        meta = {}
+        if (self.carpeta / "sesion.json").exists():
+            meta = json.loads((self.carpeta / "sesion.json").read_text(encoding="utf-8"))
+        sentado = meta.get("inicio_posicion") == "sentado"
+        detalle = {"n_giros": 0, "giros_video_s": [], "tramos_rectos_video_s": [], "duracion_recta_s": None,
+                   "levantarse_video_s": []}
         try:
             if self.chk_giros.isChecked() and gyr is not None:
-                # los giros se detectan con el giroscopio de la IMU y se sacan de las dos señales
-                rv, ri, detalle = A.frecuencias_sin_giros(t, acc, gyr, pts, fps, (t0, t1), d)
+                # los giros (y, si partió sentado, el pararse) se detectan con el giroscopio de la IMU y se sacan
+                # de las dos señales
+                rv, ri, detalle = A.frecuencias_sin_giros(t, acc, gyr, pts, fps, (t0, t1), d, sentado=sentado)
             else:
                 rv = A.frecuencia_video(pts, fps, ventana=(t0, t1))
                 # el mismo tramo, en el tiempo de la IMU
                 ri = A.frecuencia_imu(t, acc, ventana=(rv["t_inicio_s"] + d, rv["t_fin_s"] + d))
         except Exception as e:
+            if silencioso:
+                raise
             QtWidgets.QMessageBox.warning(self, "No se pudo calcular", str(e))
             return
-        meta = {}
-        if (self.carpeta / "sesion.json").exists():
-            meta = json.loads((self.carpeta / "sesion.json").read_text(encoding="utf-8"))
         fila = {
             "sesion": meta.get("sesion", self.carpeta.name), "participante": meta.get("participante", ""),
             "condicion": meta.get("condicion", ""), "repeticion": meta.get("repeticion", ""),
@@ -1476,6 +1501,9 @@ class PestanaProcesar(QtWidgets.QWidget):
             "n_giros": detalle["n_giros"], "duracion_recta_s": detalle["duracion_recta_s"],
             "tramos_rectos_video_s": json.dumps(detalle["tramos_rectos_video_s"]),
             "angulo_video_grados": round(A.angulo_tronco(pts), 1),
+            "inicio_posicion": meta.get("inicio_posicion", ""), "largo_m": meta.get("largo_m", ""),
+            "levantarse_video_s": json.dumps(detalle.get("levantarse_video_s", [])),
+            "version_analisis": A.VERSION_ANALISIS,
             "procesado": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         (self.carpeta / "resultado.json").write_text(json.dumps(fila, indent=2, ensure_ascii=False, default=float), encoding="utf-8")
@@ -1493,6 +1521,9 @@ class PestanaProcesar(QtWidgets.QWidget):
         except PermissionError:
             guardado = f"⚠ No se pudo escribir {tabla} (¿está abierto en Excel?). Quedó en resultado.json."
         aviso = ""
+        if detalle.get("levantarse_video_s"):
+            aviso += "<br>Partió sentado: se sacó el momento de pararse" + (
+                " y el de volver a sentarse." if len(detalle["levantarse_video_s"]) > 1 else ".")
         if abs(fila["angulo_video_grados"]) > A.ANGULO_GIRADO:
             aviso += (f"<br>⚠ En el video la persona aparece girada {fila['angulo_video_grados']:.0f}° (celular de lado). "
                       "Se corrigió usando el eje del tronco; para las próximas pasadas, deja el celular derecho.")
@@ -1523,6 +1554,173 @@ class PestanaProcesar(QtWidgets.QWidget):
             self.e_vid.setData(f2[m2], p2[m2] / p2[m2].max())
         except Exception:
             pass
+        return fila
+
+
+class VentanaLote(QtWidgets.QDialog):
+    """Procesar todas las pasadas de una vez, con los mismos pasos que a mano."""
+    COLS = ["Pasada", "Parte", "Estado", "Cámara (Hz)", "IMU (Hz)", "Diferencia", "Detalle"]
+
+    def __init__(self, procesar):
+        super().__init__(procesar)
+        self.pp = procesar
+        self.setWindowTitle("Procesar todas las pasadas")
+        self.resize(980, 560)
+        self.cancelado = False
+        lay = QtWidgets.QVBoxLayout(self)
+        f = QtWidgets.QFormLayout()
+        self.cb_fuente = QtWidgets.QComboBox()
+        self.cb_fuente.addItem("Pruebas (_pruebas)", "prueba")
+        self.cb_fuente.addItem("Estudio", "estudio")
+        if self.pp.reg.tipo() != "prueba":
+            self.cb_fuente.setCurrentIndex(1)
+        f.addRow("Qué pasadas:", self.cb_fuente)
+        self.chk_todas = QtWidgets.QCheckBox("Recalcular también las que ya están procesadas con esta versión")
+        self.chk_mp = QtWidgets.QCheckBox("Extraer los puntos con MediaPipe en las que no los tienen (tarda lo que dura "
+                                          "cada video)")
+        self.chk_mp.setChecked(True)
+        f.addRow(self.chk_todas); f.addRow(self.chk_mp)
+        lay.addLayout(f)
+        self.lbl = QtWidgets.QLabel("Usa el desfase de los relojes de la sesión y la pasada completa, sin giros, "
+                                    "ratos quietos ni el momento de pararse. Lo que salga raro, revísalo a mano.")
+        self.lbl.setWordWrap(True); lay.addWidget(self.lbl)
+        self.tabla = QtWidgets.QTableWidget(0, len(self.COLS))
+        self.tabla.setHorizontalHeaderLabels(self.COLS)
+        self.tabla.horizontalHeader().setStretchLastSection(True)
+        self.tabla.setColumnWidth(0, 190)
+        self.tabla.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        lay.addWidget(self.tabla, 1)
+        self.barra = QtWidgets.QProgressBar(); lay.addWidget(self.barra)
+        h = QtWidgets.QHBoxLayout()
+        self.btn_ir = QtWidgets.QPushButton(E.icono("procesar"), " Procesar"); self.btn_ir.clicked.connect(self.procesar)
+        self.btn_parar = QtWidgets.QPushButton("Detener"); self.btn_parar.setEnabled(False)
+        self.btn_parar.clicked.connect(lambda: setattr(self, "cancelado", True))
+        b = QtWidgets.QPushButton("Cerrar"); b.clicked.connect(self.close)
+        h.addWidget(self.btn_ir); h.addWidget(self.btn_parar); h.addStretch(); h.addWidget(b)
+        lay.addLayout(h)
+
+    def pasadas(self):
+        """Carpetas <participante>/<sesión> con sesion.json (las pruebas en _pruebas; el estudio, fuera de las
+        carpetas que empiezan con _ como _pruebas y _descartadas)."""
+        base = Path(self.pp.reg.ed_base.text())
+        if self.cb_fuente.currentData() == "prueba":
+            salida = [s.parent for s in (base / RG.CARPETA_PRUEBAS).glob("*/*/sesion.json")]
+        else:
+            salida = [s.parent for s in base.glob("*/*/sesion.json")
+                      if not s.parent.relative_to(base).parts[0].startswith("_")]
+        def orden(c):
+            m = leer_json_seguro(c / "sesion.json")
+            return (str(m.get("participante", "")), str(m.get("condicion", "")), int(m.get("repeticion", 0) or 0))
+        return sorted(salida, key=orden)
+
+    def fila_tabla(self, valores, color=None):
+        r = self.tabla.rowCount(); self.tabla.insertRow(r)
+        for k, v in enumerate(valores):
+            it = QtWidgets.QTableWidgetItem(str(v))
+            if color:
+                it.setForeground(QtGui.QColor(color))
+            self.tabla.setItem(r, k, it)
+        self.tabla.scrollToBottom()
+
+    def extraer_esperando(self, video):
+        modelo = ruta_modelo()
+        if modelo is None:
+            raise ValueError("falta el modelo de MediaPipe: extrae una pasada a mano primero para elegirlo")
+        lazo = QtCore.QEventLoop()
+        res = {}
+        tr = Trabajo(lambda t: A.extraer_puntos(str(video), modelo, cancelar=lambda: self.cancelado))
+        tr.listo.connect(lambda df: (res.update(df=df), lazo.quit()))
+        tr.fallo.connect(lambda e: (res.update(error=e), lazo.quit()))
+        tr.start(); lazo.exec(); tr.wait()
+        if "error" in res:
+            raise ValueError("MediaPipe: " + res["error"].strip().splitlines()[-1])
+        return res["df"]
+
+    def procesar(self):
+        pasadas = self.pasadas()
+        if not pasadas:
+            self.lbl.setText("No encontré pasadas en esa carpeta. Revisa la carpeta de datos en la pestaña Registro.")
+            return
+        self.tabla.setRowCount(0); self.cancelado = False
+        self.btn_ir.setEnabled(False); self.btn_parar.setEnabled(True)
+        self.barra.setRange(0, len(pasadas))
+        cuenta = {"ok": 0, "no": 0, "error": 0, "saltada": 0}
+        for i, c in enumerate(pasadas):
+            if self.cancelado:
+                break
+            self.barra.setValue(i)
+            self.lbl.setText(f"Procesando {c.name} ({i + 1} de {len(pasadas)})…")
+            QtWidgets.QApplication.processEvents()
+            meta = leer_json_seguro(c / "sesion.json")
+            parte = {"sentado": "sentado", "de_pie": "de pie"}.get(meta.get("inicio_posicion"), "")
+            previo = leer_json_seguro(c / "resultado.json")
+            if (previo.get("version_analisis") == A.VERSION_ANALISIS and not self.chk_todas.isChecked()):
+                self.fila_tabla([c.name, parte, "ya estaba", f"{previo.get('frec_camara_hz', 0):.3f}",
+                                 f"{previo.get('frec_imu_hz', 0):.3f}", f"{previo.get('diferencia_hz', 0):+.3f}",
+                                 "procesada con esta versión"], "#777")
+                cuenta["saltada"] += 1
+                continue
+            try:
+                if not list(c.glob("*imu_*.csv")):
+                    raise ValueError("no tiene archivo de la IMU")
+                videos = sorted(c.glob("*video_*.mp4"))
+                if not (c / "puntos_video.csv").exists():
+                    if not videos:
+                        raise ValueError("no tiene video")
+                    if not self.chk_mp.isChecked():
+                        raise ValueError("faltan los puntos de MediaPipe")
+                    self.lbl.setText(f"{c.name}: extrayendo los puntos con MediaPipe…")
+                    QtWidgets.QApplication.processEvents()
+                    df = self.extraer_esperando(videos[0])
+                    fps = leer_json_seguro(c / (videos[0].stem + ".json")).get("fps_real") or df.attrs.get("fps") or 30
+                    df.to_csv(c / "puntos_video.csv", index=False, float_format="%.5f")
+                    (c / "video.json").write_text(json.dumps({"video": str(videos[0]), "fps": float(fps),
+                                                              "fps_archivo": df.attrs.get("fps")},
+                                                             indent=2, ensure_ascii=False), encoding="utf-8")
+                elif videos:
+                    # video.json puede traer la ruta de otro PC o de antes de mover la carpeta
+                    vj = leer_json_seguro(c / "video.json")
+                    if vj and not Path(vj.get("video", "")).exists():
+                        vj["video"] = str(videos[0])
+                        (c / "video.json").write_text(json.dumps(vj, indent=2, ensure_ascii=False), encoding="utf-8")
+                self.pp.ed_video.setText("")
+                self.pp.abrir_sesion(c)
+                self.pp.sincronizar()                  # desfase del reloj y pasada completa (no lo guardado antes)
+                fila = self.pp.calcular(silencioso=True)
+                valida = bool(fila["valida"])
+                detalle = []
+                if not fila["valida_camara"]:
+                    if fila["pct_cuadros_perdidos"] > A.MAX_PERDIDOS * 100:
+                        detalle.append(f"cuadros perdidos {fila['pct_cuadros_perdidos']:.1f} %")
+                    if fila["duracion_s"] < A.MIN_DURACION_S:
+                        detalle.append(f"tramo recto {fila['duracion_s']:.1f} s (mín. {A.MIN_DURACION_S:.0f})")
+                if fila["descartada_imu"]:
+                    detalle.append("IMU con muy pocos pasos")
+                if abs(fila.get("angulo_video_grados", 0)) > A.ANGULO_GIRADO:
+                    detalle.append("video girado (corregido)")
+                if json.loads(fila.get("levantarse_video_s") or "[]"):
+                    detalle.append("sin el pararse")
+                self.fila_tabla([c.name, parte, "válida" if valida else "NO válida",
+                                 f"{fila['frec_camara_hz']:.3f}", f"{fila['frec_imu_hz']:.3f}",
+                                 f"{fila['diferencia_hz']:+.3f}", " · ".join(detalle)],
+                                None if valida else "#B26B00")
+                cuenta["ok" if valida else "no"] += 1
+            except Exception as e:  # noqa: BLE001
+                self.fila_tabla([c.name, parte, "error", "", "", "", str(e)], "#B00")
+                cuenta["error"] += 1
+            QtWidgets.QApplication.processEvents()
+        self.barra.setValue(len(pasadas))
+        self.btn_ir.setEnabled(True); self.btn_parar.setEnabled(False)
+        self.lbl.setText(("Detenido. " if self.cancelado else "Listo. ") +
+                         f"{cuenta['ok']} válidas, {cuenta['no']} no válidas, {cuenta['error']} con error, "
+                         f"{cuenta['saltada']} ya estaban. Mira la concordancia en la pestaña siguiente.")
+
+
+def leer_json_seguro(ruta):
+    try:
+        return json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 # ====================================================================== 3. Concordancia
@@ -1595,17 +1793,33 @@ class PestanaConcordancia(QtWidgets.QWidget):
         for cond, g in t.groupby("condicion"):
             html += f"<tr><td>{cond}</td><td>{len(g)}</td><td>{(g['frec_camara_hz'] - g['frec_imu_hz']).mean():+.3f}</td></tr>"
         html += "</table>"
+        if "inicio_posicion" in t:
+            pos = t["inicio_posicion"].fillna("").astype(str).map(
+                {"de_pie": "de pie", "sentado": "sentado"}).fillna("sin dato")
+            if pos.nunique() > 1 or (pos != "sin dato").any():
+                html += ("<p>Por posición al partir (dos pasadas de una misma persona no son independientes: para el "
+                         "informe conviene mirar cada grupo por separado):</p><table border=1 cellpadding=3 "
+                         "cellspacing=0><tr><th>Partió</th><th>n</th><th>Sesgo (Hz)</th><th>Límites de acuerdo (Hz)</th></tr>")
+                for nombre, g in t.groupby(pos):
+                    dd = g["frec_camara_hz"] - g["frec_imu_hz"]
+                    loa = (f"{dd.mean() - 1.96 * dd.std(ddof=1):+.3f} a {dd.mean() + 1.96 * dd.std(ddof=1):+.3f}"
+                           if len(g) > 1 else "—")
+                    html += f"<tr><td>{nombre}</td><td>{len(g)}</td><td>{dd.mean():+.3f}</td><td>{loa}</td></tr>"
+                html += "</table>"
         self.txt.setHtml(html)
         self.resumen = html
         media = (t["frec_camara_hz"] + t["frec_imu_hz"]) / 2
         dif = t["frec_camara_hz"] - t["frec_imu_hz"]
         colores = {"normal": AZUL, "lenta": "#2E8B57", "rapida": NARANJA, "caminata_1min": "#7B3FA0"}
         self.g.addLegend()
-        for cond, g in t.groupby("condicion"):
+        pos = (t["inicio_posicion"].fillna("").astype(str) if "inicio_posicion" in t
+               else pd.Series("", index=t.index))
+        for (cond, p), g in t.groupby([t["condicion"], pos]):
             m = (g["frec_camara_hz"] + g["frec_imu_hz"]) / 2
             dd = g["frec_camara_hz"] - g["frec_imu_hz"]
-            self.g.plot(m.to_numpy(), dd.to_numpy(), pen=None, symbol="o", symbolSize=8,
-                        symbolBrush=colores.get(cond, "#555"), name=cond)
+            nombre = cond + (" · sentado" if p == "sentado" else " · de pie" if p == "de_pie" else "")
+            self.g.plot(m.to_numpy(), dd.to_numpy(), pen=None, symbol="t" if p == "sentado" else "o",
+                        symbolSize=9, symbolBrush=colores.get(cond, "#555"), name=nombre)
         for y, estilo in [(r["sesgo_hz"], QtCore.Qt.SolidLine), (r["loa_inf_hz"], QtCore.Qt.DashLine), (r["loa_sup_hz"], QtCore.Qt.DashLine)]:
             self.g.addItem(pg.InfiniteLine(pos=y, angle=0, pen=pg.mkPen("#333", style=estilo)))
         for y in (-c["loa_max_hz"], c["loa_max_hz"]):

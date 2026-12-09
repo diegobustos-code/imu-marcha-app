@@ -212,3 +212,24 @@ def test_video_girado_usa_eje_del_tronco():
     f1 = A.frecuencia_video(derecho, fps)["frec_dominante_hz"]
     f2 = A.frecuencia_video(girado, fps)["frec_dominante_hz"]
     assert abs(f1 - f_paso) < 0.05 and abs(f2 - f_paso) < 0.05, (f1, f2)
+
+
+def test_levantarse_de_la_silla():
+    """Al pararse el tronco se inclina a 80-120 °/s fuera del eje vertical; caminando no pasa de ~40. Solo se
+    marca el primer movimiento del inicio y el último del final."""
+    fs = A.FS_IMU
+    t = np.arange(0, 20, 1 / fs)
+    acc = np.zeros((len(t), 3)); acc[:, 0] = 1.0                 # eje x vertical
+    gyr = np.zeros((len(t), 3))
+    gyr[:, 1] = 25 * np.sin(2 * np.pi * 1.6 * t)                 # balanceo al caminar
+    pararse = (t > 1.5) & (t < 2.7)
+    gyr[pararse, 1] = 100 * np.sin(np.pi * (t[pararse] - 1.5) / 1.2)
+    sentarse = (t > 17.5) & (t < 18.7)
+    gyr[sentarse, 2] = 90 * np.sin(np.pi * (t[sentarse] - 17.5) / 1.2)
+    tramos = A.levantarse_imu(t, acc, gyr)
+    assert len(tramos) == 2, tramos
+    assert tramos[0][0] < 2.0 and 2.4 < tramos[0][1] < 3.4, tramos
+    assert tramos[1][0] < 18.0 and tramos[1][1] > 18.3, tramos
+    gyr[pararse, 1] = 25 * np.sin(2 * np.pi * 1.6 * t[pararse])    # de pie: no hay nada que sacar
+    gyr[sentarse, 2] = 0
+    assert A.levantarse_imu(t, acc, gyr) == []
