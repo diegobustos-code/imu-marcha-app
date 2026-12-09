@@ -1817,8 +1817,10 @@ class PestanaConcordancia(QtWidgets.QWidget):
         for (cond, p), g in t.groupby([t["condicion"], pos]):
             m = (g["frec_camara_hz"] + g["frec_imu_hz"]) / 2
             dd = g["frec_camara_hz"] - g["frec_imu_hz"]
-            nombre = cond + (" · sentado" if p == "sentado" else " · de pie" if p == "de_pie" else "")
-            self.g.plot(m.to_numpy(), dd.to_numpy(), pen=None, symbol="t" if p == "sentado" else "o",
+            nombre = cond + (" · sentado" if p == "sentado" else " · de pie" if p == "de_pie" else
+                             " · sin dato" if "inicio_posicion" in t else "")
+            simbolo = {"sentado": "t", "de_pie": "o"}.get(p, "s" if "inicio_posicion" in t else "o")
+            self.g.plot(m.to_numpy(), dd.to_numpy(), pen=None, symbol=simbolo,
                         symbolSize=9, symbolBrush=colores.get(cond, "#555"), name=nombre)
         for y, estilo in [(r["sesgo_hz"], QtCore.Qt.SolidLine), (r["loa_inf_hz"], QtCore.Qt.DashLine), (r["loa_sup_hz"], QtCore.Qt.DashLine)]:
             self.g.addItem(pg.InfiniteLine(pos=y, angle=0, pen=pg.mkPen("#333", style=estilo)))
