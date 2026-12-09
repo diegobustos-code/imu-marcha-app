@@ -316,7 +316,7 @@ Algunos consejos para que MediaPipe vea bien a la persona:
 | La cámara aparece pero no «lista» | La pantalla Cámara tiene que estar abierta en el celular. Si dice que no admite 60 cuadros/s, graba a 30 y sirve igual. |
 | El video tarda mucho en bajar | Usa un router en vez de la red IMU-Marcha y elige el tamaño «liviano» o «mínimo» en la cámara. |
 | Franja ámbar «la IMU se reinició» | Repite la pasada. Revisa la batería. |
-| La cámara da la mitad que la IMU (por ejemplo 0,8 contra 1,6 Hz) | El video quedó girado. Desde la v37 la app lo corrige sola: vuelve a tocar «Calcular y guardar» en esas pasadas. |
+| La cámara da la mitad que la IMU (por ejemplo 0,8 contra 1,6 Hz) | El video quedó girado. Desde la v41 la app lo corrige sola: vuelve a tocar «Calcular y guardar» en esas pasadas. |
 | La pasada sale «no válida» por duración | Los tramos rectos no sumaron 6 s. Camina más idas y vueltas. |
 | Error al subir el firmware: «This chip is ESP32-S3, not ESP32» | Placa equivocada en el Arduino IDE; mira la tabla de la sección 3.3. |
 | El Arduino IDE no encuentra el puerto | Prueba otro cable USB (algunos solo cargan). En el M5StickS3, mantén apretado el botón de reinicio 2 s para entrar al modo descarga. |

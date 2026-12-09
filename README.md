@@ -256,6 +256,7 @@ cuando solo cambió el README. La columna «Actualizar» dice qué hay que reins
 
 | Versión | Fecha | Qué cambió | Actualizar |
 |---|---|---|---|
+| v41 | 08-12-2026 | Procesar: si el celular quedó de lado y la persona sale girada en el video, la cadera se mide sobre el eje del tronco (antes la cámara daba la mitad de la frecuencia, porque medía el balanceo lateral). Lo avisa al calcular y guarda `angulo_video_grados` en los resultados. | Windows (recalcular las pasadas con el video girado) |
 | v36 | 08-12-2026 | Manual de uso con imágenes (`docs/MANUAL.md` y PDF). Registro: con un pasillo corto, la app ya no lo marca en rojo; dice cuántos tramos de ida y vuelta caminar, porque al procesar se sacan los giros. | Windows (opcional) |
 | v35 | 08-12-2026 | Procesar: detecta los giros con el giroscopio de la IMU (y los ratos de pie quieto) y los saca de la IMU y del video; la frecuencia sale de los tramos rectos que quedan, y la pasada es válida si suman 6 s o más. Los giros se ven en rojo en el gráfico. Sirve para pasillos cortos, ida y vuelta. | Windows (y volver a calcular las sesiones) |
 | v34 | 08-12-2026 | README con esta bitácora. Los programas son los de la v33. | — |
