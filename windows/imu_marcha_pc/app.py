@@ -1260,7 +1260,7 @@ class PestanaProcesar(QtWidgets.QWidget):
             self.sp_desfase.setValue(r.get("desfase_s", 0))
             self.fijar_tramo(r.get("t0_video_s", 0), r.get("t1_video_s", 0))
             d_reloj = self.desfase_reloj()
-            if d_reloj is not None and abs(r.get("desfase_s", 0) - d_reloj) > 0.5:
+            if d_reloj is not None and abs(r.get("desfase_s", 0) - d_reloj) > A.TOLERANCIA_SALTO_S:
                 # resultado calculado con la versión que emparejaba pasos como saltos: se corrige el desfase
                 self.sincronizar()               # también propone de nuevo el tramo (toda la pasada)
                 self.lbl_sync.setText(self.lbl_sync.text() + f" ⚠ El resultado guardado usaba {r.get('desfase_s', 0):+.3f} s, "
@@ -1345,6 +1345,12 @@ class PestanaProcesar(QtWidgets.QWidget):
             # El reloj guardado al grabar manda; los saltos solo lo afinan si calzan cerca. Antes se emparejaba
             # el primer golpe de la IMU con el primer salto del video, y los pasos fuertes (sobre 1,6 g)
             # corrían el desfase varios segundos.
+            # En un giro el tronco cambia de forma en el video (sobre todo si el celular quedó de lado) y puede
+            # parecer un salto: lo que cae en un giro de la IMU no se usa para sincronizar.
+            gyr = A.leer_giroscopio(self.carpeta / self.cb_imu.currentText())
+            if gyr is not None and len(sv):
+                giros = [(a - d_reloj - 1.0, b - d_reloj + 1.0) for a, b in A.giros_imu(t, acc, gyr)]
+                sv = np.array([x for x in sv if not any(a <= x <= b for a, b in giros)])
             d, n = A.afinar_con_saltos(d_reloj, si, sv)
             if n == 0:
                 sv = np.array([])      # lo que parecía salto en el video no calzó con la IMU: no se usa
@@ -1392,8 +1398,8 @@ class PestanaProcesar(QtWidgets.QWidget):
         pts = self.puntos.copy(); pts["tiempo_s"] = self.tiempos_video()
         tv, y, malo = A.cadera_cruda(pts)
         yv = y - np.nanmedian(y)
-        sy = np.nanstd(yv) or 1
-        self.c_vid.setData(tv, np.nan_to_num(yv / sy) + 4, connect="finite")
+        sy = 1.4826 * np.nanmedian(np.abs(yv)) or np.nanstd(yv) or 1   # escala robusta: un giro no aplana la marcha
+        self.c_vid.setData(tv, np.clip(np.nan_to_num(yv / sy), -4, 4) + 4, connect="finite")
         # giros detectados con la IMU, en el tiempo del video (franjas rojas)
         for z in getattr(self, "zonas_giro", []):
             self.g_sync.removeItem(z)

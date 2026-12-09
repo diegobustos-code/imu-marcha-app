@@ -256,6 +256,7 @@ cuando solo cambió el README. La columna «Actualizar» dice qué hay que reins
 
 | Versión | Fecha | Qué cambió | Actualizar |
 |---|---|---|---|
+| v43 | 08-12-2026 | Procesar: un giro que en el video parecía salto ya no mueve la sincronización ni el tramo (corría el desfase unos 0,35 a 0,4 s y dejaba el «Desde» después del «Hasta»). Se ignoran los saltos del video que caen en un giro de la IMU, y solo se aceptan si calzan con el reloj a menos de 0,2 s. El gráfico de sincronización usa una escala que no aplana la marcha. | Windows (volver a abrir y calcular las pasadas con giros) |
 | v42 | 08-12-2026 | Concordancia: el eje de la diferencia se lee directo en Hz (antes pyqtgraph lo escalaba y mostraba «x0.001»). | Windows (opcional) |
 | v41 | 08-12-2026 | Procesar: si el celular quedó de lado y la persona sale girada en el video, la cadera se mide sobre el eje del tronco (antes la cámara daba la mitad de la frecuencia, porque medía el balanceo lateral). Lo avisa al calcular y guarda `angulo_video_grados` en los resultados. | Windows (recalcular las pasadas con el video girado) |
 | v36 | 08-12-2026 | Manual de uso con imágenes (`docs/MANUAL.md` y PDF). Registro: con un pasillo corto, la app ya no lo marca en rojo; dice cuántos tramos de ida y vuelta caminar, porque al procesar se sacan los giros. | Windows (opcional) |

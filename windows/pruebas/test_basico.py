@@ -159,6 +159,9 @@ def test_desfase_por_reloj_y_saltos():
     assert n == 1 and abs(d2 - 0.07) < 1e-9
     d3, n3 = A.afinar_con_saltos(d, [0.5, 1.1], [3.00])          # sin golpe cerca: se queda con el reloj
     assert n3 == 0 and d3 == d
+    # un giro que parece salto y calza con un golpe a 0,35 s de lo esperado (pasada 10 del 08-12): no se usa
+    d4, n4 = A.afinar_con_saltos(d, [3.40], [3.00])
+    assert n4 == 0 and d4 == d
 
 
 def test_giros_y_tramos_rectos():

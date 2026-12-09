@@ -472,7 +472,10 @@ def desfase_por_reloj(meta, archivo_imu, archivo_video):
         return None
 
 
-def afinar_con_saltos(desfase_reloj, t_imu_saltos, t_vid_saltos, tolerancia_s=0.4):
+TOLERANCIA_SALTO_S = 0.2   # el reloj de la sesión acierta a pocas centésimas: un "salto" más lejos no es el mismo
+
+
+def afinar_con_saltos(desfase_reloj, t_imu_saltos, t_vid_saltos, tolerancia_s=TOLERANCIA_SALTO_S):
     """Usa los saltos del video para afinar el desfase del reloj: para cada salto del video busca un golpe de
     la IMU a menos de tolerancia_s de donde el reloj dice que debería estar. Así un paso fuerte al caminar,
     que también supera el umbral de la IMU, no se confunde con un salto. Devuelve (desfase, n_emparejados)."""
