@@ -296,6 +296,11 @@ Cuando ya hay varias pasadas procesadas, la pestaña **Concordancia** dice si la
    pasadas de una misma persona no son independientes.
 6. **Exportar gráfico y resumen** guarda la imagen y el texto para el informe.
 
+Debajo del resumen aparece la **tendencia del gráfico**: si la diferencia sube o baja con el promedio (la
+recta gris punteada), con su pendiente y su valor p, y la variación de cada instrumento entre pasadas. Si la
+cámara varía bastante más que la IMU, una recta que sube no quiere decir que la cámara se equivoque más al caminar
+rápido: es la forma que toma el gráfico cuando un instrumento es más ruidoso que el otro. La app lo dice en palabras.
+
 Ojo con el ICC en las pruebas: mide qué tanto se distinguen personas que caminan distinto. Si todas las pasadas son
 de una misma persona a la misma velocidad, las frecuencias quedan muy juntas y el ICC sale bajo aunque cámara e IMU
 coincidan bien. Con las pruebas fíjate en el sesgo y en los límites de acuerdo; el ICC tiene sentido con los

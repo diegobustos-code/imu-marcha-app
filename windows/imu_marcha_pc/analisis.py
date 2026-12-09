@@ -547,6 +547,20 @@ def bland_altman(cam, imu):
             "loa_inf_hz": sesgo - 1.96 * sd, "loa_sup_hz": sesgo + 1.96 * sd}
 
 
+def tendencia_bland_altman(cam, imu):
+    """Recta de la diferencia (cámara − IMU) contra el promedio. Una pendiente clara puede ser un sesgo
+    proporcional, o solo que un instrumento tiene más ruido que el otro: con errores al azar mayores en la
+    cámara, la diferencia y el promedio suben juntos aunque no haya sesgo. Por eso se informa también la
+    desviación estándar de cada uno."""
+    from scipy import stats
+    cam, imu = np.asarray(cam, float), np.asarray(imu, float)
+    if len(cam) < 3:
+        return None
+    r = stats.linregress((cam + imu) / 2, cam - imu)
+    return {"pendiente": float(r.slope), "intercepto": float(r.intercept), "r": float(r.rvalue),
+            "p": float(r.pvalue), "de_camara_hz": float(cam.std(ddof=1)), "de_imu_hz": float(imu.std(ddof=1))}
+
+
 def icc_a1(cam, imu):
     """ICC(A,1): dos vías, acuerdo absoluto, medida única (McGraw y Wong)."""
     x = np.column_stack([cam, imu]).astype(float)

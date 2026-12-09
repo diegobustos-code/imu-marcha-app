@@ -233,3 +233,14 @@ def test_levantarse_de_la_silla():
     gyr[pararse, 1] = 25 * np.sin(2 * np.pi * 1.6 * t[pararse])    # de pie: no hay nada que sacar
     gyr[sentarse, 2] = 0
     assert A.levantarse_imu(t, acc, gyr) == []
+
+
+def test_tendencia_bland_altman_por_ruido():
+    """Cámara con más error al azar que la IMU: la recta sube aunque no haya sesgo proporcional."""
+    rng = np.random.default_rng(1)
+    real = rng.uniform(1.4, 1.8, 200)
+    cam = real + rng.normal(0, 0.06, 200)
+    imu = real + rng.normal(0, 0.01, 200)
+    t = A.tendencia_bland_altman(cam, imu)
+    assert t["pendiente"] > 0 and t["p"] < 0.05 and t["de_camara_hz"] > t["de_imu_hz"]
+    assert A.tendencia_bland_altman([1.5, 1.6], [1.5, 1.6]) is None

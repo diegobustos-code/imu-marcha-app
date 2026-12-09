@@ -1793,6 +1793,24 @@ class PestanaConcordancia(QtWidgets.QWidget):
         for cond, g in t.groupby("condicion"):
             html += f"<tr><td>{cond}</td><td>{len(g)}</td><td>{(g['frec_camara_hz'] - g['frec_imu_hz']).mean():+.3f}</td></tr>"
         html += "</table>"
+        tend = A.tendencia_bland_altman(t["frec_camara_hz"], t["frec_imu_hz"])
+        if tend:
+            html += (f"<p><b>Tendencia en el gráfico</b> (diferencia contra promedio): pendiente {tend['pendiente']:+.2f}, "
+                     f"r = {tend['r']:.2f}, p = {tend['p']:.3f}. Desviación estándar entre pasadas: cámara "
+                     f"{tend['de_camara_hz']:.3f} Hz, IMU {tend['de_imu_hz']:.3f} Hz.<br>")
+            if tend["p"] >= 0.05:
+                html += "No hay una tendencia clara: la diferencia no depende de qué tan rápido se camina.</p>"
+            elif tend["de_camara_hz"] > 1.3 * tend["de_imu_hz"] and tend["pendiente"] > 0:
+                html += ("Los puntos suben con el promedio, pero la cámara varía más que la IMU entre pasadas: con "
+                         "un instrumento más ruidoso el Bland-Altman se inclina así aunque no haya un sesgo que "
+                         "crezca con la velocidad. Lo que indica es que la cámara mide con más error al azar "
+                         "(tramos rectos cortos, video de baja calidad).</p>")
+            elif tend["de_imu_hz"] > 1.3 * tend["de_camara_hz"] and tend["pendiente"] < 0:
+                html += ("Los puntos bajan con el promedio, pero la IMU varía más que la cámara entre pasadas: puede "
+                         "ser solo que la IMU tiene más error al azar, no un sesgo que cambie con la velocidad.</p>")
+            else:
+                html += ("La diferencia cambia con la velocidad y no se explica por el ruido de un solo instrumento: "
+                         "puede haber un sesgo proporcional. Conviene revisarlo con más pasadas.</p>")
         if "inicio_posicion" in t:
             pos = t["inicio_posicion"].fillna("").astype(str).map(
                 {"de_pie": "de pie", "sentado": "sentado"}).fillna("sin dato")
@@ -1822,6 +1840,10 @@ class PestanaConcordancia(QtWidgets.QWidget):
             simbolo = {"sentado": "t", "de_pie": "o"}.get(p, "s" if "inicio_posicion" in t else "o")
             self.g.plot(m.to_numpy(), dd.to_numpy(), pen=None, symbol=simbolo,
                         symbolSize=9, symbolBrush=colores.get(cond, "#555"), name=nombre)
+        if tend:                                   # recta de tendencia (gris punteada)
+            xs = np.array([media.min(), media.max()])
+            self.g.plot(xs, tend["intercepto"] + tend["pendiente"] * xs,
+                        pen=pg.mkPen("#888", width=1, style=QtCore.Qt.DotLine))
         for y, estilo in [(r["sesgo_hz"], QtCore.Qt.SolidLine), (r["loa_inf_hz"], QtCore.Qt.DashLine), (r["loa_sup_hz"], QtCore.Qt.DashLine)]:
             self.g.addItem(pg.InfiniteLine(pos=y, angle=0, pen=pg.mkPen("#333", style=estilo)))
         for y in (-c["loa_max_hz"], c["loa_max_hz"]):
