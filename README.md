@@ -256,6 +256,7 @@ cuando solo cambió el README. La columna «Actualizar» dice qué hay que reins
 
 | Versión | Fecha | Qué cambió | Actualizar |
 |---|---|---|---|
+| v49 | 09-12-2026 | Manual de uso revisado: figuras nuevas (arquitectura, secuencia con el botón, pasillo corto, pasada que parte sentada, cómo poner el celular) y capturas de Procesar todas, pasada sentada y Concordancia con tendencia. Sin cambios en las apps. | Nada |
 | v47 | 09-12-2026 | Concordancia: recta de tendencia del Bland-Altman (pendiente, r, p) y desviación estándar de cada instrumento, con una lectura en palabras: si la cámara varía más que la IMU, la inclinación se explica por su ruido y no por un sesgo que crezca con la velocidad. | Windows (opcional) |
 | v46 | 09-12-2026 | Concordancia: las pasadas grabadas antes de guardar la posición al partir salen como cuadrados («sin dato»), para no confundirlas con las de pie. | Windows (opcional) |
 | v44 | 09-12-2026 | **Procesar todas las pasadas** de una vez (extrae MediaPipe si falta, desfase del reloj, pasada completa) con tabla de válidas, no válidas y errores. Si la pasada partió sentada se saca el momento de pararse y de volver a sentarse (giroscopio fuera del eje vertical sobre 60 °/s, en morado en el gráfico). Los resultados guardan `inicio_posicion`, `largo_m`, `levantarse_video_s` y `version_analisis`; Concordancia separa de pie y sentado. | Windows (reprocesar con «Procesar todas», marcando «Recalcular») |
